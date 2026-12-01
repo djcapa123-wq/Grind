@@ -130,15 +130,15 @@ const ST = { done: ['ok', 'Done'], started: ['warn', 'In progress'], skipped: ['
 function entryFrom(f, amt, meal) { return { id: uid(), t: Date.now(), meal, name: f.name, amt, unit: f.unit, base: f.base, per: { kcal: f.kcal, p: f.p, c: f.c, f: f.f, fib: f.fib ?? null }, src: f.src || '' }; }
 
 /* ---------- render ---------- */
-const ICON = { today: '<path d="M4 12l8-7 8 7v8h-5v-5h-6v5H4z"/>', train: '<path d="M3 10h2v4H3zM19 10h2v4h-2zM6 7h3v10H6zM15 7h3v10h-3zM9 11h6v2H9z"/>', food: '<path d="M7 3v8a2 2 0 002 2v8h2v-8a2 2 0 002-2V3h-2v6h-1V3H9v6H8V3zM16 3c-1.5 0-2 2-2 5s1 4 2 4v9h2V3z"/>', prog: '<path d="M4 20V10h3v10zM10.5 20V4h3v16zM17 20v-7h3v7z"/>', set: '<path d="M12 8a4 4 0 100 8 4 4 0 000-8zm8.5 4l2-1.5-2-3.5-2.4.8a7 7 0 00-1.6-.9L16 4h-4l-.5 2.9a7 7 0 00-1.6.9L7.5 7 5.5 10.5l2 1.5-2 1.5 2 3.5 2.4-.8c.5.4 1 .7 1.6.9L12 20h4l.5-2.9c.6-.2 1.1-.5 1.6-.9l2.4.8 2-3.5z"/>' };
-const TABS = [['today', 'Today'], ['train', 'Train'], ['food', 'Food'], ['prog', 'Progress'], ['set', 'Settings']];
+const ICON = { study: '<path d="M4 5.5C4 4.7 4.7 4 5.5 4H11v15H5.5A1.5 1.5 0 004 20.5zM20 5.5c0-.8-.7-1.5-1.5-1.5H13v15h5.5c.6 0 1.1.2 1.5.6zM4 20.5c0-.8.7-1.5 1.5-1.5H11v1H5.5zM13 19h5.5c.8 0 1.5.7 1.5 1.5V21h-7z"/>', today: '<path d="M4 12l8-7 8 7v8h-5v-5h-6v5H4z"/>', train: '<path d="M3 10h2v4H3zM19 10h2v4h-2zM6 7h3v10H6zM15 7h3v10h-3zM9 11h6v2H9z"/>', food: '<path d="M7 3v8a2 2 0 002 2v8h2v-8a2 2 0 002-2V3h-2v6h-1V3H9v6H8V3zM16 3c-1.5 0-2 2-2 5s1 4 2 4v9h2V3z"/>', prog: '<path d="M4 20V10h3v10zM10.5 20V4h3v16zM17 20v-7h3v7z"/>', set: '<path d="M12 8a4 4 0 100 8 4 4 0 000-8zm8.5 4l2-1.5-2-3.5-2.4.8a7 7 0 00-1.6-.9L16 4h-4l-.5 2.9a7 7 0 00-1.6.9L7.5 7 5.5 10.5l2 1.5-2 1.5 2 3.5 2.4-.8c.5.4 1 .7 1.6.9L12 20h4l.5-2.9c.6-.2 1.1-.5 1.6-.9l2.4.8 2-3.5z"/>' };
+const TABS = [['today', 'Today'], ['train', 'Train'], ['food', 'Food'], ['study', 'Study'], ['prog', 'Progress'], ['set', 'Settings']];
 function renderTabs() { const ni = Object.keys(S.inbox).length; $('#tabs').innerHTML = API.tok ? TABS.map(([k, l]) => `<button class="tab${S.tab === k ? ' on' : ''}" data-a="tab" data-v="${k}" aria-current="${S.tab === k ? 'page' : 'false'}"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${ICON[k]}</svg><span class="lb">${l}${k === 'food' && ni ? `<span class="badge">${ni}</span>` : ''}</span></button>`).join('') : ''; }
 const inputFocused = () => { const a = document.activeElement; return !!(a && $('#main').contains(a) && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && a.type !== 'checkbox'); };
 function render() { if (S.ptr || inputFocused()) { S.dirtyRender = true; return; } forceRender(); }
 function forceRender() {
   S.dirtyRender = false; settings(); const d = S.cur; $('#dlbl').textContent = d === today() ? 'Today' : fmtDate(d); renderTabs(); status();
   if (!API.tok || !API.url) { $('#main').innerHTML = vLogin(); $('.top .in').classList.add('solo'); return; } $('.top .in').classList.remove('solo');
-  const V = { today: vToday, train: vTrain, food: vFood, prog: vProg, set: vSet }[S.tab] || vToday; $('#main').innerHTML = V(d); if (S.tab === 'prog') drawCharts();
+  const V = { today: vToday, train: vTrain, food: vFood, study: vStudy, prog: vProg, set: vSet }[S.tab] || vToday; $('#main').innerHTML = V(d); if (S.tab === 'prog') drawCharts();
 }
 function meter(label, val, tg, unit, mode) { const p = tg ? Math.min(100, val / tg * 100) : 0; const cls = mode === 'cap' ? (val > tg * 1.03 ? 'bad' : '') : (val >= tg ? 'ok' : ''); return `<div class="m"><div class="lab"><span>${label}</span><span>${f0(val)} / ${f0(tg)} ${unit}</span></div><div class="bar"><i class="${cls}" style="width:${p}%"></i></div></div>`; }
 
@@ -220,7 +220,7 @@ function vTrain(d) {
   let h = `<div class="week">${[0, 1, 2, 3, 4, 5, 6].map(i => { const k = addD(mon, i); const p = planFor(k); let st = ''; if (p.ses.length && !p.wi.pre) { const ss = p.ses.map(s => sesStatus(k, s)); st = ss.every(x => x === 'done') ? 'ok' : ss.some(x => x === 'done' || x === 'started') ? 'part' : (k < today() ? 'miss' : ''); } return `<button class="wd${k === d ? ' cur' : ''}" data-a="goto" data-v="${k}"><b>${DOW[pd(k).getDay()]}</b><span>${esc(p.title.replace(' day', ''))}</span><i class="dot ${st}"></i></button>`; }).join('')}</div>`;
   h += `<h2>${esc(Pl.title)}${wi.deload ? ' <span class="chip warn">Deload week</span>' : ''}</h2><p class="tiny mute" style="margin-top:-4px">${wi.pre ? 'Program starts ' + esc(fmtDate(S.set.start)) : 'Week ' + wi.n + ' · cycle week ' + (wi.c + 1) + ' of 5'}. Scheduled work loads as the plan. Anything you add is logged as extra.</p>`;
   if (!Pl.ses.length) h += `<section class="card"><p class="empty">Full rest. If you want to move, take a walk; it counts toward steps, not as a workout. Do your waist measurement and Sunday review.</p></section>`;
-  for (const s of Pl.ses) h += s.kind === 'lift' ? liftCard(d, s) : s.kind === 'study' ? studyCard(d, s) : cardioCard(d, s);
+  for (const s of Pl.ses) h += s.kind === 'lift' ? liftCard(d, s) : s.kind === 'study' ? `<section class="card"><div class="row"><h3 style="margin:0">FE study · ${esc(t12(s.time))}</h3><button class="btn sm sp" data-a="tab" data-v="study">Open Study</button></div></section>` : cardioCard(d, s);
   const D = S.days[d] || {}; const xs = Object.entries(D.cardio || {}).filter(([k]) => k.startsWith('x'));
   h += `<section class="card"><h3>Extra cardio</h3>${xs.map(([k, c]) => extraCardio(k, c)).join('') || '<p class="empty">Want more? Add it here. It counts toward your weekly minutes.</p>'}<button class="btn" data-a="xcardio">+ Add extra cardio</button></section>
  <section class="card tiny mute">Rules: stop each working set with 1–2 reps left in the tank. Rest 2–3 min on big lifts, 60–90 s on the rest. A 90-minute window is a limit, not a goal. Sharp, radiating pain or tingling = stop that exercise.</section>`;
@@ -254,6 +254,27 @@ function studyCard(d, s) {
  <label class="f">Minutes<input type="number" inputmode="numeric" data-ch="study" data-s="${s.id}" data-k="min" value="${esc(X.min ?? '')}" placeholder="${s.min}"></label>
  <label class="f" style="grid-column:1/-1">Notes (what to hit next time)<input type="text" data-ch="study" data-s="${s.id}" data-k="notes" value="${esc(X.notes || '')}"></label></div>
  <div class="row" style="margin-top:10px">${X.done ? `<button class="btn" data-a="sundo" data-s="${s.id}">Mark not done</button>` : `<button class="btn ok" data-a="sdone" data-s="${s.id}" data-m="${s.min}">Done</button><button class="btn ghost" data-a="sskip" data-s="${s.id}">Skip</button>`}</div></section>`;
+}
+function studyLog() { const out = []; for (const k of Object.keys(S.days)) for (const [id, x] of Object.entries(S.days[k].study || {})) if (x.done) out.push({ date: k, id, ...x }); return out.sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0); }
+function vStudy(d) {
+  const log = studyLog(); const wk = weekOf(d); const T = S.set;
+  let h = `<h2>FE study</h2>`;
+  const days = T.feDate ? P.dayDiff(today(), T.feDate) : null;
+  h += `<section class="hero"><div class="row" style="align-items:flex-end">${days != null && days >= 0 ? `<div class="big" style="font-size:72px">${days}<small>days to the FE</small></div>` : `<div class="small" style="flex:1">Set your exam date for a countdown.</div>`}</div><label class="f" style="margin-top:8px">Exam date<input type="date" data-ch="sv" data-k="feDate" value="${esc(T.feDate || '')}"></label></section>`;
+  let wd = 0, wt = 0, wm = 0; const rows = [];
+  for (const k of wk) for (const s of planFor(k).ses.filter(x => x.kind === 'study')) { wt++; const st = sesStatus(k, s); if (st === 'done') { wd++; wm += num((S.days[k]?.study || {})[s.id]?.min) || s.min; } rows.push({ k, s, st }); }
+  for (const k of wk) for (const [id, x] of Object.entries(S.days[k]?.study || {})) if (id.startsWith('sx') && x.done) wm += num(x.min) || 0;
+  h += `<section class="card"><div class="row"><h3 style="margin:0">This week</h3><span class="chip ${wd === wt && wt ? 'ok' : ''} sp">${wd} of ${wt} sessions · ${f0(wm)} min</span></div>${rows.map(({ k, s, st }) => { const [c, l] = st === 'pending' && k < today() ? ['bad', 'Missed'] : ST[st]; return `<div class="sess"><div class="t">${DOW[pd(k).getDay()]}</div><div style="flex:1"><div class="n">${esc(t12(s.time))} · ${s.min} min</div><span class="chip ${c}">${l}</span></div><button class="btn sm${st === 'done' ? '' : ' pri'}" data-a="goto" data-v="${k}">${k === d ? 'Here' : 'Open'}</button></div>`; }).join('') || '<p class="empty">No sessions scheduled. Add some below.</p>'}</section>`;
+  const todays = planFor(d).ses.filter(x => x.kind === 'study');
+  if (todays.length) for (const s of todays) h += studyCard(d, s);
+  else { const nx = (() => { for (let i = 1; i <= 7; i++) { const k = addD(d, i); const s = planFor(k).ses.find(x => x.kind === 'study'); if (s) return { k, s }; } })(); h += `<section class="card"><p class="small" style="margin:0">No session ${d === today() ? 'today' : 'this day'}.${nx ? ` Next: <b>${esc(fmtDate(nx.k))} at ${esc(t12(nx.s.time))}</b>.` : ''} Want to get ahead? Log an extra one below.</p></section>`; }
+  const xs = Object.entries(S.days[d]?.study || {}).filter(([k]) => k.startsWith('sx'));
+  h += `<section class="card"><h3>Extra study</h3>${xs.map(([id, x]) => `<div class="ex"><div class="grid2"><label class="f">Topic<select data-ch="study" data-s="${id}" data-k="topic"><option value="">Pick one</option>${FE_TOPICS.map(t => `<option${x.topic === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label><label class="f">Minutes<input type="number" inputmode="numeric" data-ch="study" data-s="${id}" data-k="min" value="${esc(x.min ?? '')}"></label><label class="f" style="grid-column:1/-1">Notes<input type="text" data-ch="study" data-s="${id}" data-k="notes" value="${esc(x.notes || '')}"></label></div><button class="btn sm ghost" style="margin-top:6px" data-a="sxrm" data-s="${id}">Remove</button></div>`).join('')}<button class="btn" data-a="sxadd">+ Log extra study</button></section>`;
+  const topics = {}; for (const x of log) if (x.topic) topics[x.topic] = (topics[x.topic] || 0) + (num(x.min) || 0); const mx = Math.max(60, ...Object.values(topics));
+  h += `<section class="card"><h3>Topics covered</h3>${FE_TOPICS.map(t => `<div class="m"><div class="lab"><span>${esc(t)}</span><span>${topics[t] ? f0(topics[t]) + ' min' : 'Not yet'}</span></div><div class="bar"><i class="${topics[t] ? 'ok' : ''}" style="width:${(topics[t] || 0) / mx * 100}%"></i></div></div>`).join('')}<p class="note">All time, from the topic you pick when you finish a session. Gaps show what to hit next.</p></section>`;
+  h += `<section class="card"><h3>Recent sessions</h3>${log.length ? log.slice(0, 12).map(x => `<div class="rem"><span class="tm" style="width:72px">${esc(fmtDate(x.date).replace(/^\w+, /, ''))}</span><span><b>${esc(x.topic || 'No topic')}</b> · ${f0(num(x.min))} min${x.notes ? `<br><span class="mute small">${esc(x.notes)}</span>` : ''}</span></div>`).join('') : '<p class="empty">Nothing yet. First one is coming up.</p>'}</section>`;
+  h += `<section class="card small"><button class="btn sm" data-a="tab" data-v="set">Change study days and times</button></section>`;
+  return h;
 }
 function cardioCard(d, s) {
   const C = (S.days[d]?.cardio || {})[s.id] || {}; const st = sesStatus(d, s); const [c, l] = ST[st]; const extra = num(C.min) != null ? Math.max(0, num(C.min) - s.min) : 0;
@@ -320,6 +341,7 @@ function stats(ds) {
     const Pl = planFor(d); if (!Pl.wi.pre) for (const s of Pl.ses) { const st = sesStatus(d, s); const cnt = d < today() || st === 'done' || st === 'skipped'; if (s.kind === 'study') { if (cnt) { r.sPlan++; if (st === 'done') r.sDone++; } const X = (D.study || {})[s.id]; if (X && X.done) r.smin += num(X.min) || s.min; } else if (s.kind === 'lift') { if (cnt) { r.liftsPlan++; if (st === 'done') r.lifts++; } } else { if (cnt) { r.cardioPlan++; if (st === 'done') r.cardioDone++; } const C = (D.cardio || {})[s.id]; if (C && C.done && num(C.min)) { r.cmin += num(C.min); r.cx += Math.max(0, num(C.min) - s.min); } } }
     for (const k in (D.cardio || {})) if (k.startsWith('x')) { const m = num(D.cardio[k].min); if (m) { r.cmin += m; r.cx += m; } }
     for (const sid in (D.lift || {})) for (const e of D.lift[sid].ex) r.sets += e.sets.filter(x => x.done).length;
+    for (const k in (D.study || {})) if (k.startsWith('sx') && D.study[k].done) r.smin += num(D.study[k].min) || 0;
   }
   const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null; return { ...r, akcal: avg(r.kcal), ap: avg(r.p), aw: avg(r.water), as: avg(r.sleep) };
 }
@@ -338,8 +360,7 @@ function vProg() {
  <div class="tile"><div class="v">${f1(st.as)}<span class="tiny"> h</span></div><div class="l">Avg sleep · ${st.sleep.length} night${st.sleep.length === 1 ? '' : 's'} logged</div></div>
  <div class="tile"><div class="v">${streak()}</div><div class="l">Day food-logging streak</div></div>
  <div class="tile"><div class="v">${f0(st.smin)}<span class="tiny"> min</span></div><div class="l">FE study · ${st.sDone}/${st.sPlan} sessions</div></div></div>`;
-  const topics = {}; for (const k of Object.keys(S.days)) for (const x of Object.values(S.days[k].study || {})) if (x.done && x.topic) topics[x.topic] = (topics[x.topic] || 0) + (num(x.min) || 0);
-  h += `<section class="card"><h3>FE topics covered</h3>${FE_TOPICS.map(t => `<div class="m"><div class="lab"><span>${esc(t)}</span><span>${topics[t] ? f0(topics[t]) + ' min' : '—'}</span></div></div>`).join('')}<p class="note">All time. Pick a topic when you finish a session so this fills in.</p></section>`;
+
   const best = {}; for (const d of Object.keys(S.days).sort()) { const L = S.days[d].lift || {}; for (const sid in L) for (const e of L[sid].ex) for (const x of e.sets) { if (!x.done) continue; const r = e1rm(x.w, x.r); const w = num(x.w); const b = best[e.n] || (best[e.n] = { e: 0, w: 0 }); if (r && r > b.e) b.e = r; if (w && w > b.w) b.w = w; } }
   const names = Object.keys(best).filter(n => best[n].w).sort((a, b) => best[b].e - best[a].e);
   h += `<section class="card"><h3>Strength records</h3>${names.length ? `<table><thead><tr><th>Lift</th><th class="n">Heaviest</th><th class="n">Est. 1RM</th></tr></thead><tbody>${names.slice(0, 12).map(n => `<tr><td>${esc(n)}</td><td class="n">${f1(best[n].w)} lb</td><td class="n">${best[n].e ? f0(best[n].e) : '—'}</td></tr>`).join('')}</tbody></table><p class="note">Estimated 1-rep max uses Epley on sets of 12 reps or fewer. It's an estimate; machines aren't comparable to free weights.</p>` : '<p class="empty">Log some sets and your records show up here.</p>'}</section>`;
@@ -390,11 +411,13 @@ const A = {
   tab(el) { S.tab = el.dataset.v; LS.set('tab', S.tab); forceRender(); scrollTo(0, 0); },
   day(el) { S.cur = addD(S.cur, +el.dataset.v); forceRender(); },
   goto(el) { S.cur = el.dataset.v; forceRender(); },
-  open(el) { S.tab = 'train'; forceRender(); const t = $('#s-' + el.dataset.v); if (t) t.scrollIntoView({ block: 'start' }); },
+  open(el) { S.tab = /^st/.test(el.dataset.v) ? 'study' : 'train'; forceRender(); const t = $('#s-' + el.dataset.v); if (t) t.scrollIntoView({ block: 'start' }); },
   push() { enablePush(); }, testpush() { testPush(); },
  sdone(el) { const d = day(S.cur); d.study = d.study || {}; const X = d.study[el.dataset.s] || (d.study[el.dataset.s] = {}); if (num(X.min) == null) X.min = +el.dataset.m; X.done = true; X.st = 'done'; saveDay(S.cur); forceRender(); toast('Logged.', 'One step closer to passing the FE.', ''); },
   sundo(el) { const X = day(S.cur).study[el.dataset.s]; X.done = false; X.st = ''; saveDay(S.cur); forceRender(); },
   sskip(el) { const d = day(S.cur); d.study = d.study || {}; d.study[el.dataset.s] = { ...(d.study[el.dataset.s] || {}), st: 'skipped', done: false }; saveDay(S.cur); forceRender(); },
+  sxadd() { const d = day(S.cur); d.study = d.study || {}; d.study['sx' + uid()] = { done: true, st: 'done', min: 30, topic: '' }; saveDay(S.cur); forceRender(); },
+  sxrm(el) { delete day(S.cur).study[el.dataset.s]; saveDay(S.cur); forceRender(); },
   stadd() { (S.set.study = S.set.study || []).push({ d: 2, time: '19:30', min: 45 }); saveSet(); forceRender(); },
   strm(el) { S.set.study.splice(+el.dataset.i, 1); saveSet(); forceRender(); },
   tadd(el) { if (!tEnd) return; tEnd += (+el.dataset.v) * 1000; LS.set('timer', tEnd); runTimer(); },
