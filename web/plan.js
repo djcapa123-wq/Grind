@@ -73,7 +73,7 @@ export const DEF = {
   tg: { kcal: 2300, p: 170, c: 225, f: 80, fib: 28, water: 100, steps: 8000, sleep: 7.5 },
   mil: [['07:30', 16], ['12:00', 40], ['16:30', 64], ['19:00', 88], ['21:00', 100]],
   rem: { wake: true, weigh: true, water: true, eat: true, protein: true, roast: true, supps: true, bed: true, review: true },
-  roast: 'mean', autoInbox: true,
+  roast: 'mean', autoInbox: true, waterEvery: 60, waterNag: true,
   supps: [{ id: 'creat', name: 'Creatine 5 g', time: '12:00', on: false }, { id: 'fish', name: 'Fish oil', time: '19:00', on: false }, { id: 'mag', name: 'Magnesium', time: '20:30', on: false }]
 };
 export function fillSettings(s) {
@@ -105,6 +105,15 @@ export function ev(e) { const k = e.base ? e.amt / e.base : 1; const o = {}; for
 export function totals(ctx, d) { const t = { kcal: 0, p: 0, c: 0, f: 0, fib: 0, n: 0 }; for (const e of (ctx.days[d]?.food || [])) { const v = ev(e); t.n++; for (const n of NUT) if (v[n] != null) t[n] += v[n]; } return t; }
 export function water(ctx, d) { return (ctx.days[d]?.water || []).reduce((a, w) => a + w.oz, 0); }
 export function sleepHrs(s) { if (!s || !s.bed || !s.wake) return null; let m = hm(s.wake) - hm(s.bed); if (m <= 0) m += 1440; return (m - (num(s.awake) || 0)) / 60; }
+// Where your water total should be at minute-of-day `min`, following your milestones (scaled to your goal).
+export function waterTarget(ctx, d, min) {
+  const goal = ctx.set.tg.water, sc = goal / 100;
+  const pts = [[hm(wakeFor(ctx, d)), 0], ...ctx.set.mil.map(([t, oz]) => [hm(t), Math.min(goal, oz * sc)])].sort((a, b) => a[0] - b[0]);
+  if (min <= pts[0][0]) return 0;
+  for (let i = 1; i < pts.length; i++) if (min <= pts[i][0]) { const [m0, v0] = pts[i - 1], [m1, v1] = pts[i]; return Math.round(v0 + (v1 - v0) * (min - m0) / Math.max(1, m1 - m0)); }
+  return pts[pts.length - 1][1];
+}
+export const remTitle = r => typeof r.title === 'function' ? r.title() : r.title;
 export function wakeFor(ctx, d) { const P = planFor(ctx, d); const am = P.ses.filter(s => hm(s.time) < 720).map(s => hm(s.time)); if (am.length) return mhm(Math.min(...am) - 45); return P.dow === 0 ? '08:00' : P.dow === 6 ? '07:30' : '06:30'; }
 export function roastLine(ctx, d, sid) { const L = ROAST[ctx.set.roast] || ROAST.mean; let h = 0; for (const ch of d + sid) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return L[h % L.length]; }
 
@@ -112,11 +121,21 @@ export function roastLine(ctx, d, sid) { const L = ROAST[ctx.set.roast] || ROAST
 export function reminders(ctx, d) {
   const P = planFor(ctx, d); const T = ctx.set.tg; const out = []; const wk = wakeFor(ctx, d);
   const day = () => ctx.days[d] || {};
-  const add = (time, kind, title, body, cond) => out.push({ id: kind + time + title, time, kind, title, body, cond });
+  const add = (time, kind, title, body, cond) => out.push({ id: kind + time + (typeof title === 'function' ? '' : title), time, kind, title, body, cond });
   const first = P.ses[0];
   add(wk, 'wake', 'Wake up.', () => first ? `${first.name} at ${t12(first.time)}. Move.` : 'Up. Water first, then the day.', () => true);
   add(mhm(hm(wk) + 15), 'weigh', 'Weigh in.', () => 'Bathroom, then the scale, before you eat or drink anything.', () => num(day().weight) == null);
-  for (const [t, oz] of ctx.set.mil) add(t, 'water', 'Drink.', () => `It's ${t12(t)} and you're at ${f0(water(ctx, d))} oz. You should be at ${oz}. Sip, don't chug.`, () => water(ctx, d) < oz);
+  // Water: a check every `waterEvery` minutes from an hour after waking until the last milestone.
+  // Behind pace -> it nags every slot (louder the further behind). On pace -> every other slot, a lighter nudge.
+  const goal = T.water, every = Math.max(30, num(ctx.set.waterEvery) || 60), endM = hm(ctx.set.mil[ctx.set.mil.length - 1][0]);
+  let k = 0;
+  for (let m = Math.ceil((hm(wk) + 60) / 15) * 15; m <= endM; m += every, k++) {
+    const t = mhm(m), nag = ctx.set.waterNag && k % 2 === 1;
+    const gap = () => Math.max(0, waterTarget(ctx, d, m) - water(ctx, d));
+    add(t, 'water', () => { const g = gap(); return g > 28 ? 'Dehydrated and proud of it?' : g > 12 ? "You're behind on water." : g > 4 ? 'Drink.' : 'Water check.'; },
+      () => { const w = water(ctx, d), g = gap(); if (g > 4) { const sip = Math.min(32, Math.max(8, Math.ceil(g / 8) * 8)); return `It's ${t12(t)}. You're at ${f0(w)} oz, should be near ${f0(waterTarget(ctx, d, m))}. Drink ${sip} oz right now.`; } return `${f0(w)} of ${goal} oz. On pace. Keep sipping.`; },
+      () => { const w = water(ctx, d); if (w >= goal) return false; return gap() > 4 || nag; });
+  }
   add('12:30', 'eat', 'Eat something.', () => 'Nothing logged yet today. Lunch. Now.', () => !(day().food || []).length);
   if (P.ses.some(s => s.kind === 'lift' && hm(s.time) >= 900)) add('15:45', 'eat', 'Pre-workout meal.', () => 'Lifting at 5 on an empty tank is how you get weak sets. Eat.', () => !(day().food || []).some(e => e.meal === 'pre'));
   add('19:30', 'protein', 'Protein check.', () => { const g = Math.round(T.p - totals(ctx, d).p); return `${g} g short. Cottage cheese, chicken, a shake. Pick one.`; }, () => totals(ctx, d).p < T.p - 35);

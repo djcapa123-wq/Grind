@@ -1,6 +1,6 @@
 // Grind API + reminder engine (Cloudflare Worker, free plan).
 // Storage: D1 table of JSON docs. Cron: every 5 min checks reminders and the food inbox.
-import { reminders, fillSettings, clone, addD, hm, MEALTAGS, BASEFOODS } from '../../web/plan.js';
+import { reminders, remTitle, fillSettings, clone, addD, hm, MEALTAGS, BASEFOODS } from '../../web/plan.js';
 
 const PATH_RE = /^(settings|days|foods|inbox)\/[A-Za-z0-9_.\-]{1,64}$/;
 const enc = new TextEncoder();
@@ -158,7 +158,7 @@ export async function dueReminders(ctx, date, nowMin, fired, window = 12) {
   const out = [];
   for (const r of reminders(ctx, date)) {
     if (!ctx.set.rem[r.kind]) continue; const t = hm(r.time);
-    if (nowMin >= t && nowMin < t + window && !fired[r.id]) { fired[r.id] = 1; if (r.cond()) out.push({ title: r.title, body: r.body(), tag: r.kind + '-' + r.time, kind: r.kind }); }
+    if (nowMin >= t && nowMin < t + window && !fired[r.id]) { fired[r.id] = 1; if (r.cond()) out.push({ title: remTitle(r), body: r.body(), tag: r.kind + '-' + r.time, kind: r.kind }); }
   }
   return out;
 }
