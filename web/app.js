@@ -557,7 +557,7 @@ ${weekSummary(addD(end, -7))}`;
 function loadCache() { const c = LS.get('cache'); if (c) { if (c.set) S.set = c.set; if (c.days) S.days = c.days; if (c.foods) S.foods = c.foods; if (c.inbox) S.inbox = c.inbox; if (c.since) S.since = c.since; } settings(); }
 async function boot() {
   loadCache(); forceRender(); runTimer(); setInterval(tick, 30000); setTimeout(tick, 1500);
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => { });
+  if ('serviceWorker' in navigator) { navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { }); document.addEventListener('visibilitychange', () => { if (!document.hidden) navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => { }); }); }
   if (API.tok && API.url) { try { await loadAll(); } catch (e) { if (e.code === 'auth') logout('Sign in again.'); else { S.online = false; status(); } } flush(); }
   setInterval(() => { pull(); }, 30000);
 }
