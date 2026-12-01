@@ -62,6 +62,9 @@ export const MEALS = [
   { id: 'snack', name: 'Evening snack', time: '20:30', items: [['cottage', 200], ['oats', 40], ['pb', 16]] }];
 export const MEALTAGS = [['lunch', 'Lunch'], ['pre', 'Pre-workout'], ['dinner', 'Dinner'], ['snack', 'Evening snack'], ['other', 'Other']];
 export const NUT = ['kcal', 'p', 'c', 'f', 'fib'];
+// NCEES FE Civil knowledge areas.
+export const FE_TOPICS = ['Mathematics & statistics', 'Ethics & professional practice', 'Engineering economics', 'Statics', 'Dynamics', 'Mechanics of materials', 'Materials', 'Fluid mechanics', 'Surveying', 'Water resources & environmental', 'Structural', 'Geotechnical', 'Transportation', 'Construction', 'Practice exam / mixed'];
+export const STUDY_ROAST = ["The FE doesn't care how tired you are.", "Every session you skip is a question you'll guess on.", "Thirty minutes of studying beats thirty minutes of scrolling. Barely a contest.", "You booked the exam. Now act like it.", "Future PE you is begging present you to open the reference handbook.", "Septic designs don't stamp themselves. Go study."];
 
 export const ROAST = {
   mean: ["Your excuses have never once added a plate to the bar.", "Shoes on. The couch has had enough of you today.", "Nobody's coming to drag you there. Get up.", "The bar doesn't care that you're tired. Neither do I.", "Skip today and you're just paying Crunch to feel bad about yourself.", "Big talk all week. Let's see it under a barbell.", "Couch 1, you 0. Fix the score.", "You said you wanted this. Prove you weren't lying.", "Thirty minutes. Stop scrolling and go be less soft.", "If you skip, at least have the decency to delete the app."],
@@ -72,8 +75,9 @@ export const DEF = {
   v: 1, start: '2026-11-30', satTime: '08:00', inc: 5, tz: 'America/New_York', model: 'gemini-flash-lite-latest',
   tg: { kcal: 2300, p: 170, c: 225, f: 80, fib: 28, water: 100, steps: 8000, sleep: 7.5 },
   mil: [['07:30', 16], ['12:00', 40], ['16:30', 64], ['19:00', 88], ['21:00', 100]],
-  rem: { wake: true, weigh: true, water: true, eat: true, protein: true, roast: true, supps: true, bed: true, review: true },
+  rem: { wake: true, weigh: true, water: true, eat: true, protein: true, roast: true, supps: true, bed: true, review: true, study: true },
   roast: 'mean', autoInbox: true, waterEvery: 60, waterNag: true,
+  study: [{ d: 1, time: '19:45', min: 45 }, { d: 4, time: '19:45', min: 45 }, { d: 0, time: '11:00', min: 60 }],
   supps: [{ id: 'creat', name: 'Creatine 5 g', time: '12:00', on: false }, { id: 'fish', name: 'Fish oil', time: '19:00', on: false }, { id: 'mag', name: 'Magnesium', time: '20:30', on: false }]
 };
 export function fillSettings(s) {
@@ -94,11 +98,14 @@ export function cardioPlan(k, wi) {
 export function planFor(ctx, d) {
   const dow = pd(d).getDay(); const P = DAYS[dow]; const wi = weekInfo(ctx, d);
   const ses = P.ses.map(s => { const t = (dow === 6 && s.kind === 'lift') ? ctx.set.satTime : s.time; return s.kind === 'cardio' ? { ...s, time: t, ...cardioPlan(s.plan, wi) } : { ...s, time: t, name: P.title }; });
+  (ctx.set.study || []).forEach((st, i) => { if (+st.d === dow && st.time) ses.push({ id: 'st' + i, kind: 'study', time: st.time, min: +st.min || 45, name: 'FE study' }); });
+  ses.sort((a, b) => hm(a.time) - hm(b.time));
   return { dow, title: P.title, ex: P.ex, wi, ses };
 }
 export function sesStatus(ctx, d, s) {
   const D = ctx.days[d] || {};
   if (s.kind === 'lift') { const L = D.lift && D.lift[s.id]; if (!L) return 'pending'; if (L.st === 'done') return 'done'; if (L.st === 'skipped') return 'skipped'; return L.ex.some(e => e.sets.some(x => x.done)) ? 'started' : 'pending'; }
+  if (s.kind === 'study') { const X = D.study && D.study[s.id]; if (!X) return 'pending'; if (X.st === 'skipped') return 'skipped'; return X.done ? 'done' : 'pending'; }
   const C = D.cardio && D.cardio[s.id]; if (!C) return 'pending'; if (C.st === 'skipped') return 'skipped'; return C.done ? 'done' : 'pending';
 }
 export function ev(e) { const k = e.base ? e.amt / e.base : 1; const o = {}; for (const n of NUT) o[n] = e.per[n] == null ? null : e.per[n] * k; return o; }
@@ -114,7 +121,7 @@ export function waterTarget(ctx, d, min) {
   return pts[pts.length - 1][1];
 }
 export const remTitle = r => typeof r.title === 'function' ? r.title() : r.title;
-export function wakeFor(ctx, d) { const P = planFor(ctx, d); const am = P.ses.filter(s => hm(s.time) < 720).map(s => hm(s.time)); if (am.length) return mhm(Math.min(...am) - 45); return P.dow === 0 ? '08:00' : P.dow === 6 ? '07:30' : '06:30'; }
+export function wakeFor(ctx, d) { const P = planFor(ctx, d); const am = P.ses.filter(s => s.kind !== 'study' && hm(s.time) < 720).map(s => hm(s.time)); if (am.length) return mhm(Math.min(...am) - 45); return P.dow === 0 ? '08:00' : P.dow === 6 ? '07:30' : '06:30'; }
 export function roastLine(ctx, d, sid) { const L = ROAST[ctx.set.roast] || ROAST.mean; let h = 0; for (const ch of d + sid) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return L[h % L.length]; }
 
 // Reminders for day d. Each has time, kind, title, body(), cond() — cond is checked when it's due.
@@ -122,7 +129,7 @@ export function reminders(ctx, d) {
   const P = planFor(ctx, d); const T = ctx.set.tg; const out = []; const wk = wakeFor(ctx, d);
   const day = () => ctx.days[d] || {};
   const add = (time, kind, title, body, cond) => out.push({ id: kind + time + (typeof title === 'function' ? '' : title), time, kind, title, body, cond });
-  const first = P.ses[0];
+  const first = P.ses.find(s => s.kind !== 'study');
   add(wk, 'wake', 'Wake up.', () => first ? `${first.name} at ${t12(first.time)}. Move.` : 'Up. Water first, then the day.', () => true);
   add(mhm(hm(wk) + 15), 'weigh', 'Weigh in.', () => 'Bathroom, then the scale, before you eat or drink anything.', () => num(day().weight) == null);
   // Water: a check every `waterEvery` minutes from an hour after waking until the last milestone.
@@ -139,10 +146,31 @@ export function reminders(ctx, d) {
   add('12:30', 'eat', 'Eat something.', () => 'Nothing logged yet today. Lunch. Now.', () => !(day().food || []).length);
   if (P.ses.some(s => s.kind === 'lift' && hm(s.time) >= 900)) add('15:45', 'eat', 'Pre-workout meal.', () => 'Lifting at 5 on an empty tank is how you get weak sets. Eat.', () => !(day().food || []).some(e => e.meal === 'pre'));
   add('19:30', 'protein', 'Protein check.', () => { const g = Math.round(T.p - totals(ctx, d).p); return `${g} g short. Cottage cheese, chicken, a shake. Pick one.`; }, () => totals(ctx, d).p < T.p - 35);
-  for (const s of P.ses) add(mhm(hm(s.time) - 30), 'roast', `${s.name} in 30.`, () => roastLine(ctx, d, s.id), () => !['done', 'skipped'].includes(sesStatus(ctx, d, s)));
+  for (const s of P.ses) {
+    const open = () => !['done', 'skipped'].includes(sesStatus(ctx, d, s));
+    if (s.kind === 'study') {
+      const line = STUDY_ROAST[(pd(d).getDate() + hm(s.time)) % STUDY_ROAST.length];
+      add(mhm(hm(s.time) - 30), 'study', 'FE study in 30.', () => line, open);
+      add(s.time, 'study', 'FE study. Now.', () => `${s.min} minutes. Open Claude and say "FE study" and we'll pick up where you left off.`, open);
+    } else add(mhm(hm(s.time) - 30), 'roast', `${s.name} in 30.`, () => roastLine(ctx, d, s.id), open);
+  }
   for (const sp of ctx.set.supps) if (sp.on) add(sp.time, 'supps', sp.name + '.', () => 'Take it and tap it off on Today.', () => !(day().supps || {})[sp.id]);
-  const nxt = addD(d, 1); const bed = mhm(hm(wakeFor(ctx, nxt)) - 480); const nf = planFor(ctx, nxt).ses[0];
+  const nxt = addD(d, 1); const bed = mhm(hm(wakeFor(ctx, nxt)) - 480); const nf = planFor(ctx, nxt).ses.find(s => s.kind !== 'study');
   add(mhm(hm(bed) - 30), 'bed', 'Phone down.', () => `Lights out by ${t12(bed)} for 8 hours.${nf && hm(nf.time) < 720 ? ' ' + nf.name + ' at ' + t12(nf.time) + ' tomorrow.' : ''}`, () => true);
   if (P.dow === 0) add('10:00', 'review', 'Sunday review.', () => 'Waist measurement, then hit "Write my review" in Progress.', () => !day().review);
   return out.sort((a, b) => hm(a.time) - hm(b.time));
+}
+
+// What counts toward the progress wheel for one day. Each item is worth the same.
+export function checklist(ctx, d) {
+  const P = planFor(ctx, d), D = ctx.days[d] || {}, T = ctx.set.tg, t = totals(ctx, d), items = [];
+  for (const s of P.ses) items.push({ k: s.id, label: s.kind === 'lift' ? s.name + ' lift' : s.name, done: sesStatus(ctx, d, s) === 'done' });
+  items.push({ k: 'water', label: `Water ${T.water} oz`, done: water(ctx, d) >= T.water });
+  items.push({ k: 'protein', label: `Protein ${T.p} g`, done: t.p >= T.p - 5 });
+  items.push({ k: 'kcal', label: 'Calories on target', done: t.n > 0 && t.kcal <= T.kcal + 100 && t.kcal >= T.kcal * 0.75 });
+  items.push({ k: 'weigh', label: 'Weigh-in', done: num(D.weight) != null });
+  items.push({ k: 'sleep', label: 'Sleep 7+ h', done: (sleepHrs(D.sleep) || 0) >= 7 });
+  items.push({ k: 'steps', label: `Steps ${f0(T.steps)}`, done: (num(D.steps) || 0) >= T.steps });
+  for (const sp of ctx.set.supps) if (sp.on) items.push({ k: 'sp' + sp.id, label: sp.name, done: (D.supps || {})[sp.id] === 'taken' });
+  return items;
 }

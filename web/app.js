@@ -1,5 +1,5 @@
 import * as P from './plan.js';
-const { pad, ymd, pd, addD, hm, t12, num, f0, f1, DOW, fmtDate, clone, CTYPES, BASEFOODS, MEALS, MEALTAGS, NUT, ev, sleepHrs } = P;
+const { pad, ymd, pd, addD, hm, t12, num, f0, f1, DOW, fmtDate, clone, CTYPES, BASEFOODS, MEALS, MEALTAGS, NUT, ev, sleepHrs, FE_TOPICS } = P;
 
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -161,7 +161,7 @@ function pushCard(compact) {
 function vToday(d) {
   const Pl = planFor(d); const T = S.set.tg; const t = totals(d); const left = T.kcal - t.kcal; const D = S.days[d] || {}; const wtr = water(d);
   const wi = Pl.wi; const wk = wi.pre ? 'Program starts ' + fmtDate(S.set.start) : `Week ${wi.n} · ${wi.deload ? 'deload week' : 'cycle week ' + (wi.c + 1) + ' of 5'}`;
-  let h = pushCard(true) + `<section class="hero"><div class="ey">${esc(fmtDate(d))} · ${esc(Pl.title)} · ${esc(wk)}</div>
+  let h = pushCard(true) + wheelCard(d) + `<section class="hero"><div class="ey">${esc(fmtDate(d))} · ${esc(Pl.title)} · ${esc(wk)}</div>
  <div class="big${left < 0 ? ' over' : ''}">${f0(Math.abs(left))}<small>${left < 0 ? 'kcal over' : 'kcal left'}</small></div>
  <div class="meters">${meter('Protein', t.p, T.p, 'g')}${meter('Carbs', t.c, T.c, 'g', 'cap')}${meter('Fat', t.f, T.f, 'g', 'cap')}${meter('Fiber', t.fib, T.fib, 'g')}</div>
  <div class="row" style="margin-top:12px"><button class="btn sm" data-a="tab" data-v="food">Log food</button><button class="btn sm" data-a="toinbox">Snap for later</button><span class="tiny mute">${f0(t.kcal)} eaten of ${f0(T.kcal)}</span></div></section>`;
@@ -193,6 +193,16 @@ function vToday(d) {
  <p class="note">${pushOn() ? 'These come as phone notifications, even with the app closed.' : 'Turn on notifications to get these on your phone with the app closed.'}</p></section>`;
   return h;
 }
+function weekOf(d) { const mon = addD(d, -((pd(d).getDay() + 6) % 7)); return [0, 1, 2, 3, 4, 5, 6].map(i => addD(mon, i)); }
+function wheelCard(d) {
+  const day = P.checklist(S, d); const dd = day.filter(x => x.done).length, dt = day.length;
+  let wd = 0, wt = 0; for (const k of weekOf(d)) { const c = P.checklist(S, k); wt += c.length; wd += c.filter(x => x.done).length; }
+  const dp = dt ? dd / dt : 0, wp = wt ? wd / wt : 0; const wk = weekOf(d);
+  const ring = (r, p, cls) => { const C = 2 * Math.PI * r; return `<circle cx="100" cy="100" r="${r}" class="trk"/>` + (p > 0 ? `<circle cx="100" cy="100" r="${r}" class="${cls}" stroke-dasharray="${(C * p).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 100 100)"/>` : ''); };
+  return `<section class="card wheel"><div class="wrow"><svg viewBox="0 0 200 200" class="rings" role="img" aria-label="Today ${Math.round(dp * 100)} percent, week ${Math.round(wp * 100)} percent">${ring(84, wp, 'wk')}${ring(58, dp, 'dy')}<text x="100" y="98" text-anchor="middle" class="pct">${Math.round(dp * 100)}%</text><text x="100" y="120" text-anchor="middle" class="pl">today</text></svg>
+  <div class="wleg"><div><span class="dot2 dy"></span><b>Today</b> ${dd} of ${dt}</div><div><span class="dot2 wk"></span><b>Week</b> ${wd} of ${wt} · ${Math.round(wp * 100)}%</div><div class="tiny mute">${esc(fmtDate(wk[0]))} – ${esc(fmtDate(wk[6]))}</div></div></div>
+  <div class="chk2">${day.map(x => `<span class="chip ${x.done ? 'ok' : ''}">${x.done ? '✓' : '○'} ${esc(x.label)}</span>`).join('')}</div></section>`;
+}
 function aiResult() {
   const A = S.ai; if (!A) return ''; if (A.err) return `<p class="ai-out" style="color:var(--bad)">${esc(A.err)}</p>`; if (A.wait) return `<p class="ai-out mute">Thinking…</p>`; const r = A.res; if (!r) return '';
   let h = r.reply ? `<p class="ai-out">${esc(r.reply)}</p>` : '';
@@ -210,7 +220,7 @@ function vTrain(d) {
   let h = `<div class="week">${[0, 1, 2, 3, 4, 5, 6].map(i => { const k = addD(mon, i); const p = planFor(k); let st = ''; if (p.ses.length && !p.wi.pre) { const ss = p.ses.map(s => sesStatus(k, s)); st = ss.every(x => x === 'done') ? 'ok' : ss.some(x => x === 'done' || x === 'started') ? 'part' : (k < today() ? 'miss' : ''); } return `<button class="wd${k === d ? ' cur' : ''}" data-a="goto" data-v="${k}"><b>${DOW[pd(k).getDay()]}</b><span>${esc(p.title.replace(' day', ''))}</span><i class="dot ${st}"></i></button>`; }).join('')}</div>`;
   h += `<h2>${esc(Pl.title)}${wi.deload ? ' <span class="chip warn">Deload week</span>' : ''}</h2><p class="tiny mute" style="margin-top:-4px">${wi.pre ? 'Program starts ' + esc(fmtDate(S.set.start)) : 'Week ' + wi.n + ' · cycle week ' + (wi.c + 1) + ' of 5'}. Scheduled work loads as the plan. Anything you add is logged as extra.</p>`;
   if (!Pl.ses.length) h += `<section class="card"><p class="empty">Full rest. If you want to move, take a walk; it counts toward steps, not as a workout. Do your waist measurement and Sunday review.</p></section>`;
-  for (const s of Pl.ses) h += s.kind === 'lift' ? liftCard(d, s) : cardioCard(d, s);
+  for (const s of Pl.ses) h += s.kind === 'lift' ? liftCard(d, s) : s.kind === 'study' ? studyCard(d, s) : cardioCard(d, s);
   const D = S.days[d] || {}; const xs = Object.entries(D.cardio || {}).filter(([k]) => k.startsWith('x'));
   h += `<section class="card"><h3>Extra cardio</h3>${xs.map(([k, c]) => extraCardio(k, c)).join('') || '<p class="empty">Want more? Add it here. It counts toward your weekly minutes.</p>'}<button class="btn" data-a="xcardio">+ Add extra cardio</button></section>
  <section class="card tiny mute">Rules: stop each working set with 1–2 reps left in the tank. Rest 2–3 min on big lifts, 60–90 s on the rest. A 90-minute window is a limit, not a goal. Sharp, radiating pain or tingling = stop that exercise.</section>`;
@@ -234,6 +244,16 @@ function liftCard(d, s) {
   h += `<div class="ex"><div class="row"><input type="text" id="nx-${s.id}" placeholder="Add an exercise (e.g. Cable fly)" style="flex:1"><button class="btn" data-a="addex" data-s="${s.id}">+ Add</button></div></div>
  <div class="row" style="margin-top:4px">${L.st === 'done' ? `<button class="btn" data-a="reopen" data-s="${s.id}">Reopen</button>` : `<button class="btn pri" data-a="finish" data-s="${s.id}">Finish workout</button><button class="btn ghost" data-a="skip" data-s="${s.id}">Skip today</button>`}</div></section>`;
   return h;
+}
+function studyCard(d, s) {
+  const X = (S.days[d]?.study || {})[s.id] || {}; const st = sesStatus(d, s); const [c, l] = ST[st];
+  return `<section class="card" id="s-${s.id}"><div class="row"><h3 style="margin:0">FE study · ${esc(t12(s.time))}</h3><span class="chip ${c} sp">${l}</span></div>
+ <p class="small" style="margin:6px 0 10px">${s.min} minutes with Claude. Open your chat, say <b>"FE study"</b>, and we'll pick up where you left off.</p>
+ <a class="btn pri" href="https://claude.ai/new" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;text-decoration:none">Open Claude</a>
+ <div class="grid2" style="margin-top:12px"><label class="f">Topic<select data-ch="study" data-s="${s.id}" data-k="topic"><option value="">Pick one</option>${FE_TOPICS.map(t => `<option${X.topic === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+ <label class="f">Minutes<input type="number" inputmode="numeric" data-ch="study" data-s="${s.id}" data-k="min" value="${esc(X.min ?? '')}" placeholder="${s.min}"></label>
+ <label class="f" style="grid-column:1/-1">Notes (what to hit next time)<input type="text" data-ch="study" data-s="${s.id}" data-k="notes" value="${esc(X.notes || '')}"></label></div>
+ <div class="row" style="margin-top:10px">${X.done ? `<button class="btn" data-a="sundo" data-s="${s.id}">Mark not done</button>` : `<button class="btn ok" data-a="sdone" data-s="${s.id}" data-m="${s.min}">Done</button><button class="btn ghost" data-a="sskip" data-s="${s.id}">Skip</button>`}</div></section>`;
 }
 function cardioCard(d, s) {
   const C = (S.days[d]?.cardio || {})[s.id] || {}; const st = sesStatus(d, s); const [c, l] = ST[st]; const extra = num(C.min) != null ? Math.max(0, num(C.min) - s.min) : 0;
@@ -294,10 +314,10 @@ function vFood(d) {
 
 function rangeDays(n, end = S.cur) { const out = []; for (let i = n - 1; i >= 0; i--) out.push(addD(end, -i)); return out; }
 function stats(ds) {
-  const r = { kcal: [], p: [], water: [], sleep: [], steps: [], cmin: 0, cx: 0, lifts: 0, liftsPlan: 0, sets: 0, cardioDone: 0, cardioPlan: 0 };
+  const r = { kcal: [], p: [], water: [], sleep: [], steps: [], cmin: 0, cx: 0, lifts: 0, liftsPlan: 0, sets: 0, cardioDone: 0, cardioPlan: 0, smin: 0, sDone: 0, sPlan: 0 };
   for (const d of ds) {
     const D = S.days[d] || {}; if ((D.food || []).length) { const t = totals(d); r.kcal.push(t.kcal); r.p.push(t.p); } const w = water(d); if (w) r.water.push(w); const sh = sleepHrs(D.sleep); if (sh) r.sleep.push(sh); if (num(D.steps) != null) r.steps.push(num(D.steps));
-    const Pl = planFor(d); if (!Pl.wi.pre) for (const s of Pl.ses) { const st = sesStatus(d, s); const cnt = d < today() || st === 'done' || st === 'skipped'; if (s.kind === 'lift') { if (cnt) { r.liftsPlan++; if (st === 'done') r.lifts++; } } else { if (cnt) { r.cardioPlan++; if (st === 'done') r.cardioDone++; } const C = (D.cardio || {})[s.id]; if (C && C.done && num(C.min)) { r.cmin += num(C.min); r.cx += Math.max(0, num(C.min) - s.min); } } }
+    const Pl = planFor(d); if (!Pl.wi.pre) for (const s of Pl.ses) { const st = sesStatus(d, s); const cnt = d < today() || st === 'done' || st === 'skipped'; if (s.kind === 'study') { if (cnt) { r.sPlan++; if (st === 'done') r.sDone++; } const X = (D.study || {})[s.id]; if (X && X.done) r.smin += num(X.min) || s.min; } else if (s.kind === 'lift') { if (cnt) { r.liftsPlan++; if (st === 'done') r.lifts++; } } else { if (cnt) { r.cardioPlan++; if (st === 'done') r.cardioDone++; } const C = (D.cardio || {})[s.id]; if (C && C.done && num(C.min)) { r.cmin += num(C.min); r.cx += Math.max(0, num(C.min) - s.min); } } }
     for (const k in (D.cardio || {})) if (k.startsWith('x')) { const m = num(D.cardio[k].min); if (m) { r.cmin += m; r.cx += m; } }
     for (const sid in (D.lift || {})) for (const e of D.lift[sid].ex) r.sets += e.sets.filter(x => x.done).length;
   }
@@ -316,7 +336,10 @@ function vProg() {
  <div class="tile"><div class="v">${f0(st.cmin)}<span class="tiny"> min</span></div><div class="l">Cardio · ${f0(st.cx)} min extra · ${st.cardioDone}/${st.cardioPlan} sessions</div></div>
  <div class="tile"><div class="v">${f1(st.aw)}<span class="tiny"> oz</span></div><div class="l">Avg water · goal ${T.water}</div></div>
  <div class="tile"><div class="v">${f1(st.as)}<span class="tiny"> h</span></div><div class="l">Avg sleep · ${st.sleep.length} night${st.sleep.length === 1 ? '' : 's'} logged</div></div>
- <div class="tile"><div class="v">${streak()}</div><div class="l">Day food-logging streak</div></div></div>`;
+ <div class="tile"><div class="v">${streak()}</div><div class="l">Day food-logging streak</div></div>
+ <div class="tile"><div class="v">${f0(st.smin)}<span class="tiny"> min</span></div><div class="l">FE study · ${st.sDone}/${st.sPlan} sessions</div></div></div>`;
+  const topics = {}; for (const k of Object.keys(S.days)) for (const x of Object.values(S.days[k].study || {})) if (x.done && x.topic) topics[x.topic] = (topics[x.topic] || 0) + (num(x.min) || 0);
+  h += `<section class="card"><h3>FE topics covered</h3>${FE_TOPICS.map(t => `<div class="m"><div class="lab"><span>${esc(t)}</span><span>${topics[t] ? f0(topics[t]) + ' min' : '—'}</span></div></div>`).join('')}<p class="note">All time. Pick a topic when you finish a session so this fills in.</p></section>`;
   const best = {}; for (const d of Object.keys(S.days).sort()) { const L = S.days[d].lift || {}; for (const sid in L) for (const e of L[sid].ex) for (const x of e.sets) { if (!x.done) continue; const r = e1rm(x.w, x.r); const w = num(x.w); const b = best[e.n] || (best[e.n] = { e: 0, w: 0 }); if (r && r > b.e) b.e = r; if (w && w > b.w) b.w = w; } }
   const names = Object.keys(best).filter(n => best[n].w).sort((a, b) => best[b].e - best[a].e);
   h += `<section class="card"><h3>Strength records</h3>${names.length ? `<table><thead><tr><th>Lift</th><th class="n">Heaviest</th><th class="n">Est. 1RM</th></tr></thead><tbody>${names.slice(0, 12).map(n => `<tr><td>${esc(n)}</td><td class="n">${f1(best[n].w)} lb</td><td class="n">${best[n].e ? f0(best[n].e) : '—'}</td></tr>`).join('')}</tbody></table><p class="note">Estimated 1-rep max uses Epley on sets of 12 reps or fewer. It's an estimate; machines aren't comparable to free weights.</p>` : '<p class="empty">Log some sets and your records show up here.</p>'}</section>`;
@@ -346,10 +369,11 @@ function vSet() {
   return `<h2>Settings</h2><section class="card">${pushCard(false)}</section>
  <section class="card"><h3>Program</h3><div class="grid2"><label class="f">Week 1 starts (a Monday)<input type="date" data-ch="sv" data-k="start" value="${esc(s.start)}"></label><label class="f">Saturday lift time<input type="time" data-ch="sv" data-k="satTime" value="${esc(s.satTime)}"></label><label class="f">Weight jump when earned (lb)<input type="number" step="0.5" data-ch="sv" data-k="inc" value="${esc(s.inc)}"></label></div><p class="note">The 5-week cycle repeats: weeks 1–4 build cardio, week 5 is a deload. Edits here never rewrite workouts you've already logged.</p></section>
  <section class="card"><h3>Daily targets</h3><div class="grid2">${tf('kcal', 'Calories')}${tf('p', 'Protein (g)')}${tf('c', 'Carbs (g)')}${tf('f', 'Fat (g)')}${tf('fib', 'Fiber (g)')}${tf('water', 'Water (oz)')}${tf('steps', 'Steps')}${tf('sleep', 'Sleep (h)', 0.5)}</div><p class="note">Macros as set: ${f0(T.p * 4 + T.c * 4 + T.f * 9)} kcal (P×4 + C×4 + F×9). Calories burned in workouts are not added back.</p></section>
- <section class="card"><h3>Reminders</h3>${[['wake', 'Wake up'], ['weigh', 'Morning weigh-in'], ['water', 'Water'], ['eat', 'Eat something'], ['protein', 'Protein check (7:30 pm)'], ['roast', 'Roast 30 min before every session'], ['supps', 'Supplements'], ['bed', 'Bedtime'], ['review', 'Sunday review']].map(([k, l]) => `<label class="row" style="padding:8px 0;border-top:1px solid var(--line)"><input type="checkbox" data-ch="rem" data-k="${k}" ${s.rem[k] ? 'checked' : ''} style="width:22px;height:22px;min-height:0"> <span style="flex:1">${l}</span>${k === 'roast' ? `<button class="btn sm" data-a="testroast" type="button">Preview</button>` : ''}</label>`).join('')}
+ <section class="card"><h3>Reminders</h3>${[['wake', 'Wake up'], ['weigh', 'Morning weigh-in'], ['water', 'Water'], ['eat', 'Eat something'], ['protein', 'Protein check (7:30 pm)'], ['roast', 'Roast 30 min before every session'], ['supps', 'Supplements'], ['bed', 'Bedtime'], ['review', 'Sunday review'], ['study', 'FE study (30 min before + at start)']].map(([k, l]) => `<label class="row" style="padding:8px 0;border-top:1px solid var(--line)"><input type="checkbox" data-ch="rem" data-k="${k}" ${s.rem[k] ? 'checked' : ''} style="width:22px;height:22px;min-height:0"> <span style="flex:1">${l}</span>${k === 'roast' ? `<button class="btn sm" data-a="testroast" type="button">Preview</button>` : ''}</label>`).join('')}
  <div class="grid2" style="margin-top:10px"><label class="f">Water checks every<select data-ch="svn" data-k="waterEvery">${[30, 45, 60, 90, 120].map(m => `<option value="${m}"${+s.waterEvery === m ? ' selected' : ''}>${m} min</option>`).join('')}</select></label><label class="row small" style="align-self:end;min-height:44px"><input type="checkbox" data-ch="sv2" data-k="waterNag" ${s.waterNag ? 'checked' : ''} style="width:22px;height:22px;min-height:0"> Nudge me even when I'm on pace</label></div>
  <label class="f" style="margin-top:10px">Roast level<select data-ch="sv" data-k="roast"><option value="mean"${s.roast === 'mean' ? ' selected' : ''}>Mean</option><option value="brutal"${s.roast === 'brutal' ? ' selected' : ''}>Brutal</option></select></label>
  <button class="btn sm" style="margin-top:10px" data-a="freshroast" ${S.busy ? 'disabled' : ''}>Get a fresh one from the AI</button><p class="note">Wake-up and bedtime follow your schedule: up 45 min before morning sessions, lights out 8 hours before tomorrow's wake-up. Your server checks every 5 minutes.</p></section>
+ <section class="card"><h3>FE study schedule</h3>${(s.study || []).map((st, i) => `<div class="row" style="padding:8px 0;border-top:1px solid var(--line)"><select data-ch="stdy" data-i="${i}" data-k="d" style="width:92px">${DOW.map((n, k) => `<option value="${k}"${+st.d === k ? ' selected' : ''}>${n}</option>`).join('')}</select><input type="time" data-ch="stdy" data-i="${i}" data-k="time" value="${esc(st.time)}" style="width:120px"><input type="number" inputmode="numeric" data-ch="stdy" data-i="${i}" data-k="min" value="${esc(st.min)}" style="width:70px" aria-label="Minutes"><span class="tiny mute">min</span><button class="x sp" data-a="strm" data-i="${i}" aria-label="Remove">×</button></div>`).join('')}<button class="btn sm" data-a="stadd" style="margin-top:8px">+ Add a session</button><p class="note">Sessions show up on Today and in the progress wheel, with a heads-up 30 minutes before and a ping at start time.</p></section>
  <section class="card"><h3>Supplements</h3>${s.supps.map((p, i) => `<div class="row" style="padding:8px 0;border-top:1px solid var(--line)"><input type="checkbox" data-ch="supp" data-i="${i}" data-k="on" ${p.on ? 'checked' : ''} style="width:22px;height:22px;min-height:0" aria-label="On"><input type="text" data-ch="supp" data-i="${i}" data-k="name" value="${esc(p.name)}" style="flex:1"><input type="time" data-ch="supp" data-i="${i}" data-k="time" value="${esc(p.time)}" style="width:120px"></div>`).join('')}<p class="note">Off until you confirm you take them. Use the actual dose from your labels.</p></section>
  <section class="card"><h3>Free AI</h3><label class="row" style="padding:6px 0"><input type="checkbox" data-ch="sv2" data-k="autoInbox" ${s.autoInbox ? 'checked' : ''} style="width:22px;height:22px;min-height:0"> <span>Log the food inbox automatically</span></label>
  <label class="f">Gemini model<input type="text" data-ch="sv" data-k="model" value="${esc(s.model)}" autocapitalize="off" spellcheck="false"></label><p class="note">Free tier from Google AI Studio. If you see "model not found", copy a current Flash-Lite model name from AI Studio into this box. Free-tier requests can be used by Google to improve its products.</p></section>
@@ -368,6 +392,11 @@ const A = {
   goto(el) { S.cur = el.dataset.v; forceRender(); },
   open(el) { S.tab = 'train'; forceRender(); const t = $('#s-' + el.dataset.v); if (t) t.scrollIntoView({ block: 'start' }); },
   push() { enablePush(); }, testpush() { testPush(); },
+ sdone(el) { const d = day(S.cur); d.study = d.study || {}; const X = d.study[el.dataset.s] || (d.study[el.dataset.s] = {}); if (num(X.min) == null) X.min = +el.dataset.m; X.done = true; X.st = 'done'; saveDay(S.cur); forceRender(); toast('Logged.', 'One step closer to passing the FE.', ''); },
+  sundo(el) { const X = day(S.cur).study[el.dataset.s]; X.done = false; X.st = ''; saveDay(S.cur); forceRender(); },
+  sskip(el) { const d = day(S.cur); d.study = d.study || {}; d.study[el.dataset.s] = { ...(d.study[el.dataset.s] || {}), st: 'skipped', done: false }; saveDay(S.cur); forceRender(); },
+  stadd() { (S.set.study = S.set.study || []).push({ d: 2, time: '19:30', min: 45 }); saveSet(); forceRender(); },
+  strm(el) { S.set.study.splice(+el.dataset.i, 1); saveSet(); forceRender(); },
   tadd(el) { if (!tEnd) return; tEnd += (+el.dataset.v) * 1000; LS.set('timer', tEnd); runTimer(); },
   tstop() { tEnd = 0; LS.set('timer', 0); runTimer(); },
   water(el) { const d = day(S.cur); (d.water = d.water || []).push({ id: uid(), t: Date.now(), oz: +el.dataset.v }); saveDay(S.cur); forceRender(); },
@@ -427,6 +456,8 @@ const CH = {
   famt(el) { const d = day(S.cur); const e = (d.food || []).find(x => x.id === el.dataset.id); const v = num(el.value); if (e && v != null && v >= 0) { e.amt = v; saveDay(S.cur); } },
   tg(el) { const v = num(el.value); if (v != null && v >= 0) { S.set.tg[el.dataset.k] = v; saveSet(); } },
   sv(el) { const k = el.dataset.k; let v = el.value.trim(); if (k === 'inc') v = num(v) || 5; if (k === 'start' && v) { const dd = pd(v); if (dd.getDay() !== 1) { v = addD(v, -((dd.getDay() + 6) % 7)); toast('Moved to Monday.', 'Week 1 starts on ' + fmtDate(v) + '.', ''); } } if (v !== '' && v != null) { S.set[k] = v; saveSet(); } },
+  study(el) { const d = day(S.cur); d.study = d.study || {}; const X = d.study[el.dataset.s] || (d.study[el.dataset.s] = {}); X[el.dataset.k] = el.dataset.k === 'min' ? num(el.value) : el.value; saveDay(S.cur); },
+  stdy(el) { const st = S.set.study[el.dataset.i]; st[el.dataset.k] = el.dataset.k === 'time' ? el.value : +el.value; saveSet(); },
   svn(el) { S.set[el.dataset.k] = +el.value; saveSet(); },
   sv2(el) { S.set[el.dataset.k] = el.checked; saveSet(); },
   rem(el) { S.set.rem[el.dataset.k] = el.checked; saveSet(); },
@@ -454,7 +485,7 @@ function libText() { return Object.values(lib()).map(f => `${f.name} | per ${f.b
 function weekSummary(end) {
   return rangeDays(7, end).map(d => {
     const D = S.days[d] || {}; const t = totals(d); const Pl = planFor(d);
-    const ses = Pl.ses.map(s => { const st = sesStatus(d, s); let x = `${s.kind === 'lift' ? s.name + ' lift' : s.name + ' ' + s.min + 'min planned'}: ${st}`; if (s.kind === 'cardio') { const C = (D.cardio || {})[s.id]; if (C && C.min) x += ` (${C.min} min done)`; } if (s.kind === 'lift' && D.lift && D.lift[s.id]) x += ' — ' + D.lift[s.id].ex.filter(e => e.sets.some(z => z.done)).map(e => e.n + ' ' + setsStr(e)).join('; '); return x; }).join(' | ');
+    const ses = Pl.ses.map(s => { const st = sesStatus(d, s); let x = `${s.kind === 'lift' ? s.name + ' lift' : s.name + ' ' + s.min + 'min planned'}: ${st}`; if (s.kind === 'cardio') { const C = (D.cardio || {})[s.id]; if (C && C.min) x += ` (${C.min} min done)`; } if (s.kind === 'study') { const X = (D.study || {})[s.id]; if (X && X.done) x += ` (${X.min || s.min} min${X.topic ? ', ' + X.topic : ''})`; } if (s.kind === 'lift' && D.lift && D.lift[s.id]) x += ' — ' + D.lift[s.id].ex.filter(e => e.sets.some(z => z.done)).map(e => e.n + ' ' + setsStr(e)).join('; '); return x; }).join(' | ');
     const xc = Object.entries(D.cardio || {}).filter(([k]) => k.startsWith('x')).map(([k, c]) => `${c.type} ${c.min || 0}min`).join(', ');
     return `${d} (${DOW[pd(d).getDay()]}): food ${(D.food || []).length ? Math.round(t.kcal) + ' kcal, ' + Math.round(t.p) + ' g protein' : 'not logged'}; water ${f1(water(d))} oz; weight ${D.weight ?? '—'}; waist ${D.waist ?? '—'}; steps ${D.steps ?? '—'}; sleep ${f1(sleepHrs(D.sleep))} h; check-in ${JSON.stringify(D.check || {})}; sessions: ${ses || 'rest day'}${xc ? '; extra cardio: ' + xc : ''}`;
   }).join('\n');
