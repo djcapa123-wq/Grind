@@ -1,0 +1,12 @@
+name = "grind-api"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "grind"
+database_id = "LOCAL_PLACEHOLDER"

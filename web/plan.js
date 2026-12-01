@@ -1,0 +1,129 @@
+// Shared by the app (browser) and the reminder worker (Cloudflare).
+// Every function takes ctx = { set, days } so both sides use the same rules.
+
+export const pad = n => String(n).padStart(2, '0');
+export const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+export const pd = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+export const addD = (s, n) => { const d = pd(s); d.setDate(d.getDate() + n); return ymd(d); };
+export const dayDiff = (a, b) => Math.round((pd(b) - pd(a)) / 864e5);
+export const hm = s => { if (!s) return null; const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+export const mhm = m => { m = ((m % 1440) + 1440) % 1440; return pad(Math.floor(m / 60)) + ':' + pad(m % 60); };
+export const t12 = s => { if (!s) return ''; const [h, m] = s.split(':').map(Number); return ((h + 11) % 12 + 1) + ':' + pad(m) + (h < 12 ? ' am' : ' pm'); };
+export const num = v => { if (v === '' || v == null) return null; const n = Number(v); return isFinite(n) ? n : null; };
+export const f0 = n => n == null ? '—' : Math.round(n).toLocaleString('en-US');
+export const f1 = n => n == null ? '—' : (Math.round(n * 10) / 10).toLocaleString('en-US');
+export const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+export const fmtDate = s => pd(s).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+export const clone = o => JSON.parse(JSON.stringify(o));
+
+// [name, sets, repLow, repHigh, opts] opts: c=compound, side=per side, sec=timed hold, bw=bodyweight
+export const DAYS = {
+  1: { title: 'Push A', ses: [{ id: 'am', kind: 'cardio', plan: 'int', time: '06:30' }, { id: 'pm', kind: 'lift', time: '17:00' }], ex: [
+    ['Barbell bench press', 4, 5, 8, { c: 1 }], ['Incline DB press', 3, 8, 10, { c: 1 }], ['Seated DB shoulder press', 3, 6, 10, { c: 1 }], ['Cable lateral raise', 3, 12, 20], ['Dips (machine or assisted ok)', 2, 8, 12], ['Rope triceps pushdown', 3, 10, 15], ['Cable crunch', 3, 10, 15]] },
+  2: { title: 'Pull A', ses: [{ id: 'pm', kind: 'lift', time: '17:00' }], ex: [
+    ['Pull-ups or lat pulldown', 4, 6, 10, { c: 1 }], ['Chest-supported row', 3, 6, 10, { c: 1 }], ['Single-arm cable row', 3, 10, 12, { side: 1 }], ['Reverse pec deck', 3, 12, 20], ['EZ-bar curl', 3, 8, 12], ['Hanging knee raise', 3, 10, 15, { bw: 1 }]] },
+  3: { title: 'Legs A', ses: [{ id: 'am', kind: 'lift', time: '05:15' }, { id: 'pm', kind: 'cardio', plan: 'easy', time: '17:00' }], ex: [
+    ['Hack squat or leg press', 4, 6, 8, { c: 1 }], ['Romanian deadlift', 3, 6, 10, { c: 1 }], ['Supported DB split squat', 3, 8, 10, { c: 1, side: 1 }], ['Seated leg curl', 3, 8, 12], ['Standing calf raise', 3, 10, 15], ['Cable Pallof press', 2, 10, 15, { side: 1 }]] },
+  4: { title: 'Push B', ses: [{ id: 'pm', kind: 'lift', time: '17:00' }], ex: [
+    ['Incline machine or Smith press', 4, 8, 12, { c: 1 }], ['Flat DB press', 3, 10, 12, { c: 1 }], ['Pec deck', 2, 12, 15], ['DB lateral raise', 4, 12, 20], ['Overhead cable triceps extension', 3, 10, 15], ['Cable crunch or ab wheel', 3, 10, 15]] },
+  5: { title: 'Pull B', ses: [{ id: 'am', kind: 'cardio', plan: 'walk', time: '06:30' }, { id: 'pm', kind: 'lift', time: '17:00' }], ex: [
+    ['Neutral-grip lat pulldown', 3, 8, 12, { c: 1 }], ['Seated cable row', 3, 10, 12, { c: 1 }], ['45° back extension', 3, 10, 15], ['Cable rear-delt fly', 3, 12, 20], ['Incline DB curl', 3, 10, 15], ['Hammer curl', 3, 10, 15]] },
+  6: { title: 'Legs B', ses: [{ id: 'am', kind: 'lift', time: '08:00' }], ex: [
+    ['Leg press', 4, 10, 15, { c: 1 }], ['Hip thrust machine', 3, 8, 12, { c: 1 }], ['Lying leg curl', 3, 10, 15], ['Leg extension', 3, 12, 15], ['Seated calf raise', 4, 12, 20], ['Side plank', 3, 30, 45, { side: 1, sec: 1 }]] },
+  0: { title: 'Rest day', ses: [], ex: [] }
+};
+export const CARDIO = { int: { wk: [6, 8, 10, 10, 0] }, easy: { wk: [25, 30, 30, 30, 20] }, walk: { wk: [30, 35, 40, 45, 25] } };
+export const CTYPES = ['Bike', 'Rower', 'Incline walk', 'Treadmill run', 'Outdoor run', 'Walk', 'StairMaster', 'Elliptical', 'Swim', 'Other'];
+
+const EST = 'Estimate: swap in your label';
+export const BASEFOODS = [
+  ['yogurt', 'Greek yogurt, plain 2%', 'g', 100, 71, 10, 3.6, 2.1, 0],
+  ['whey', 'Whey (scoop = 20 g protein)', 'scoop', 1, 105, 20, 2, 1.5, 0],
+  ['blueb', 'Blueberries', 'g', 100, 57, 0.7, 14.5, 0.3, 2.4],
+  ['granola', 'Granola', 'g', 100, 450, 10, 64, 17, 5],
+  ['turkey', 'Deli turkey', 'g', 100, 104, 17, 4.2, 1.7, 0],
+  ['bread', 'Whole-grain bread', 'slice', 1, 110, 5, 19, 1.5, 3],
+  ['mustard', 'Mustard', 'tsp', 1, 3, 0.2, 0.3, 0.2, 0.2],
+  ['banana', 'Banana, medium', 'each', 1, 105, 1.3, 27, 0.4, 3.1],
+  ['salmon', 'Salmon, cooked', 'g', 100, 206, 22, 0, 12.4, 0],
+  ['rice', 'White rice, cooked', 'g', 100, 130, 2.7, 28.2, 0.3, 0.4],
+  ['broc', 'Broccoli, cooked', 'g', 100, 35, 2.4, 7.2, 0.4, 3.3],
+  ['oil', 'Olive oil', 'tbsp', 1, 119, 0, 0, 13.5, 0],
+  ['cottage', 'Cottage cheese 2%', 'g', 100, 81, 10.5, 4.8, 2.3, 0],
+  ['oats', 'Oats, dry', 'g', 100, 379, 13.2, 67.7, 6.5, 10.1],
+  ['pb', 'Peanut butter', 'g', 100, 588, 25, 20, 50, 6],
+  ['chicken', 'Chicken breast, cooked', 'g', 100, 165, 31, 0, 3.6, 0],
+  ['potato', 'Potato, baked', 'g', 100, 93, 2.5, 21, 0.1, 2.2]
+].map(([id, name, unit, base, kcal, p, c, f, fib]) => ({ id, name, unit, base, kcal, p, c, f, fib, src: EST }));
+export const MEALS = [
+  { id: 'lunch', name: 'Lunch', time: '12:00', items: [['yogurt', 300], ['whey', 1], ['blueb', 140], ['granola', 40]] },
+  { id: 'pre', name: 'Pre-workout', time: '15:45', items: [['turkey', 85], ['bread', 2], ['mustard', 1], ['banana', 1]] },
+  { id: 'dinner', name: 'Dinner', time: '19:00', items: [['salmon', 220], ['rice', 225], ['broc', 200], ['oil', 1]] },
+  { id: 'snack', name: 'Evening snack', time: '20:30', items: [['cottage', 200], ['oats', 40], ['pb', 16]] }];
+export const MEALTAGS = [['lunch', 'Lunch'], ['pre', 'Pre-workout'], ['dinner', 'Dinner'], ['snack', 'Evening snack'], ['other', 'Other']];
+export const NUT = ['kcal', 'p', 'c', 'f', 'fib'];
+
+export const ROAST = {
+  mean: ["Your excuses have never once added a plate to the bar.", "Shoes on. The couch has had enough of you today.", "Nobody's coming to drag you there. Get up.", "The bar doesn't care that you're tired. Neither do I.", "Skip today and you're just paying Crunch to feel bad about yourself.", "Big talk all week. Let's see it under a barbell.", "Couch 1, you 0. Fix the score.", "You said you wanted this. Prove you weren't lying.", "Thirty minutes. Stop scrolling and go be less soft.", "If you skip, at least have the decency to delete the app."],
+  brutal: ["Every rep you skip today, someone who wants it less is doing.", "You're not tired, you're comfortable. Different problem. Go.", "Last week's you set the bar. Today's you is about to limbo under it.", "Mediocre is a choice. You're one skipped session from choosing it.", "Your future self is watching this and he's embarrassed.", "Half effort is just a long way of saying 'didn't go.'", "Nobody remembers the guy who almost went to the gym.", "You don't need motivation. You need to stop negotiating with yourself.", "The weights are the only thing in your life that won't lie to you. Go get the truth.", "Skip it and enjoy explaining to the scale why nothing changed."]
+};
+
+export const DEF = {
+  v: 1, start: '2026-11-30', satTime: '08:00', inc: 5, tz: 'America/New_York', model: 'gemini-flash-lite-latest',
+  tg: { kcal: 2300, p: 170, c: 225, f: 80, fib: 28, water: 100, steps: 8000, sleep: 7.5 },
+  mil: [['07:30', 16], ['12:00', 40], ['16:30', 64], ['19:00', 88], ['21:00', 100]],
+  rem: { wake: true, weigh: true, water: true, eat: true, protein: true, roast: true, supps: true, bed: true, review: true },
+  roast: 'mean', autoInbox: true,
+  supps: [{ id: 'creat', name: 'Creatine 5 g', time: '12:00', on: false }, { id: 'fish', name: 'Fish oil', time: '19:00', on: false }, { id: 'mag', name: 'Magnesium', time: '20:30', on: false }]
+};
+export function fillSettings(s) {
+  s = s || {};
+  for (const k in DEF) if (s[k] == null) s[k] = clone(DEF[k]);
+  for (const k in DEF.tg) if (s.tg[k] == null) s.tg[k] = DEF.tg[k];
+  for (const k in DEF.rem) if (s.rem[k] == null) s.rem[k] = DEF.rem[k];
+  return s;
+}
+
+export function weekInfo(ctx, d) { const diff = dayDiff(ctx.set.start, d); const w = Math.floor(diff / 7); if (w < 0) return { n: 0, c: 0, deload: false, pre: true }; const c = w % 5; return { n: w + 1, c, deload: c === 4, pre: false }; }
+export function cardioPlan(k, wi) {
+  const v = CARDIO[k].wk[wi.c];
+  if (k === 'int') return v ? { name: 'Intervals', equip: 'Bike or rower', rounds: v, min: 10 + v * 2, desc: `5 min easy, then ${v} rounds of 30 s hard / 90 s easy, then 5 min easy. Hard = 8–9 out of 10.` } : { name: 'Easy spin (deload)', equip: 'Bike', rounds: 0, min: 20, desc: '20 min easy. You should be able to talk the whole time.' };
+  if (k === 'easy') return { name: 'Easy cardio', equip: 'Bike or incline walk', rounds: 0, min: v, desc: `${v} min, easy enough to hold a conversation. It's a flush after legs, not a second workout.` };
+  return { name: 'Incline walk', equip: 'Treadmill', rounds: 0, min: v, desc: `${v} min at 3.0–3.5 mph, 8–12% incline. Steady, no hand-holding the rails.` };
+}
+export function planFor(ctx, d) {
+  const dow = pd(d).getDay(); const P = DAYS[dow]; const wi = weekInfo(ctx, d);
+  const ses = P.ses.map(s => { const t = (dow === 6 && s.kind === 'lift') ? ctx.set.satTime : s.time; return s.kind === 'cardio' ? { ...s, time: t, ...cardioPlan(s.plan, wi) } : { ...s, time: t, name: P.title }; });
+  return { dow, title: P.title, ex: P.ex, wi, ses };
+}
+export function sesStatus(ctx, d, s) {
+  const D = ctx.days[d] || {};
+  if (s.kind === 'lift') { const L = D.lift && D.lift[s.id]; if (!L) return 'pending'; if (L.st === 'done') return 'done'; if (L.st === 'skipped') return 'skipped'; return L.ex.some(e => e.sets.some(x => x.done)) ? 'started' : 'pending'; }
+  const C = D.cardio && D.cardio[s.id]; if (!C) return 'pending'; if (C.st === 'skipped') return 'skipped'; return C.done ? 'done' : 'pending';
+}
+export function ev(e) { const k = e.base ? e.amt / e.base : 1; const o = {}; for (const n of NUT) o[n] = e.per[n] == null ? null : e.per[n] * k; return o; }
+export function totals(ctx, d) { const t = { kcal: 0, p: 0, c: 0, f: 0, fib: 0, n: 0 }; for (const e of (ctx.days[d]?.food || [])) { const v = ev(e); t.n++; for (const n of NUT) if (v[n] != null) t[n] += v[n]; } return t; }
+export function water(ctx, d) { return (ctx.days[d]?.water || []).reduce((a, w) => a + w.oz, 0); }
+export function sleepHrs(s) { if (!s || !s.bed || !s.wake) return null; let m = hm(s.wake) - hm(s.bed); if (m <= 0) m += 1440; return (m - (num(s.awake) || 0)) / 60; }
+export function wakeFor(ctx, d) { const P = planFor(ctx, d); const am = P.ses.filter(s => hm(s.time) < 720).map(s => hm(s.time)); if (am.length) return mhm(Math.min(...am) - 45); return P.dow === 0 ? '08:00' : P.dow === 6 ? '07:30' : '06:30'; }
+export function roastLine(ctx, d, sid) { const L = ROAST[ctx.set.roast] || ROAST.mean; let h = 0; for (const ch of d + sid) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return L[h % L.length]; }
+
+// Reminders for day d. Each has time, kind, title, body(), cond() — cond is checked when it's due.
+export function reminders(ctx, d) {
+  const P = planFor(ctx, d); const T = ctx.set.tg; const out = []; const wk = wakeFor(ctx, d);
+  const day = () => ctx.days[d] || {};
+  const add = (time, kind, title, body, cond) => out.push({ id: kind + time + title, time, kind, title, body, cond });
+  const first = P.ses[0];
+  add(wk, 'wake', 'Wake up.', () => first ? `${first.name} at ${t12(first.time)}. Move.` : 'Up. Water first, then the day.', () => true);
+  add(mhm(hm(wk) + 15), 'weigh', 'Weigh in.', () => 'Bathroom, then the scale, before you eat or drink anything.', () => num(day().weight) == null);
+  for (const [t, oz] of ctx.set.mil) add(t, 'water', 'Drink.', () => `It's ${t12(t)} and you're at ${f0(water(ctx, d))} oz. You should be at ${oz}. Sip, don't chug.`, () => water(ctx, d) < oz);
+  add('12:30', 'eat', 'Eat something.', () => 'Nothing logged yet today. Lunch. Now.', () => !(day().food || []).length);
+  if (P.ses.some(s => s.kind === 'lift' && hm(s.time) >= 900)) add('15:45', 'eat', 'Pre-workout meal.', () => 'Lifting at 5 on an empty tank is how you get weak sets. Eat.', () => !(day().food || []).some(e => e.meal === 'pre'));
+  add('19:30', 'protein', 'Protein check.', () => { const g = Math.round(T.p - totals(ctx, d).p); return `${g} g short. Cottage cheese, chicken, a shake. Pick one.`; }, () => totals(ctx, d).p < T.p - 35);
+  for (const s of P.ses) add(mhm(hm(s.time) - 30), 'roast', `${s.name} in 30.`, () => roastLine(ctx, d, s.id), () => !['done', 'skipped'].includes(sesStatus(ctx, d, s)));
+  for (const sp of ctx.set.supps) if (sp.on) add(sp.time, 'supps', sp.name + '.', () => 'Take it and tap it off on Today.', () => !(day().supps || {})[sp.id]);
+  const nxt = addD(d, 1); const bed = mhm(hm(wakeFor(ctx, nxt)) - 480); const nf = planFor(ctx, nxt).ses[0];
+  add(mhm(hm(bed) - 30), 'bed', 'Phone down.', () => `Lights out by ${t12(bed)} for 8 hours.${nf && hm(nf.time) < 720 ? ' ' + nf.name + ' at ' + t12(nf.time) + ' tomorrow.' : ''}`, () => true);
+  if (P.dow === 0) add('10:00', 'review', 'Sunday review.', () => 'Waist measurement, then hit "Write my review" in Progress.', () => !day().review);
+  return out.sort((a, b) => hm(a.time) - hm(b.time));
+}

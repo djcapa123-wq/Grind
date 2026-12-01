@@ -1,0 +1,80 @@
+name: Deploy Grind
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      APP_PASSWORD: ${{ secrets.APP_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check secrets are set
+        run: |
+          missing=0
+          for v in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID GEMINI_API_KEY APP_PASSWORD; do
+            if [ -z "${!v}" ]; then echo "::error::Missing repo secret $v (Settings > Secrets and variables > Actions)"; missing=1; fi
+          done
+          exit $missing
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Wrangler
+        working-directory: worker
+        run: npm install --no-audit --no-fund
+
+      - name: Create the database (first run only)
+        working-directory: worker
+        run: |
+          find_id() { npx wrangler d1 list --json | node -e "const l=JSON.parse(require('fs').readFileSync(0,'utf8'));const d=l.find(x=>x.name==='grind');process.stdout.write(d?(d.uuid||d.database_id||''):'')"; }
+          ID=$(find_id)
+          if [ -z "$ID" ]; then npx wrangler d1 create grind; ID=$(find_id); fi
+          if [ -z "$ID" ]; then echo "::error::Could not create or find the D1 database. Check the API token has Account > D1 > Edit."; exit 1; fi
+          sed -i "s/LOCAL_PLACEHOLDER/$ID/" wrangler.toml
+          APP_URL="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
+          printf '\n[vars]\nAPP_URL = "%s"\n' "$APP_URL" >> wrangler.toml
+
+      - name: Deploy the server
+        working-directory: worker
+        run: |
+          npx wrangler deploy 2>&1 | tee deploy.log
+          URL=$(grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' deploy.log | head -1)
+          if [ -z "$URL" ]; then echo "::error::No workers.dev address. In Cloudflare, open Workers & Pages once to set up your workers.dev subdomain, then re-run this."; exit 1; fi
+          printf '%s' "$GEMINI_API_KEY" | npx wrangler secret put GEMINI_API_KEY
+          printf '%s' "$APP_PASSWORD" | npx wrangler secret put APP_PASSWORD
+          echo "API_URL=$URL" >> "$GITHUB_ENV"
+
+      - name: Build the app
+        run: |
+          mkdir -p _site
+          cp -r web/* _site/
+          echo "window.GRIND_CONFIG = { api: '$API_URL' };" > _site/config.js
+          sed -i "s/grind-v1/grind-${GITHUB_SHA::7}/" _site/sw.js
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: pages
+        uses: actions/deploy-pages@v4
