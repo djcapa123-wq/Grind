@@ -1,5 +1,7 @@
 // Grind API + reminder engine (Cloudflare Worker, free plan).
 // Storage: D1 table of JSON docs. Cron: every 5 min checks reminders and the food inbox.
+// Rest timer: a Durable Object alarm fires the "rest's over" push at the exact second.
+import { DurableObject } from 'cloudflare:workers';
 import { reminders, remTitle, fillSettings, clone, addD, hm, MEALTAGS, BASEFOODS } from '../../web/plan.js';
 
 const PATH_RE = /^(settings|days|foods|inbox)\/[A-Za-z0-9_.\-]{1,64}$/;
@@ -84,19 +86,32 @@ export async function vapidHeader(endpoint, v, subject) {
   return `vapid t=${h}.${c}.${b64u.enc(sig)}, k=${v.pub}`;
 }
 async function subs(env) { return JSON.parse((await getMeta(env, 'subs')) || '[]'); }
-async function pushAll(env, msg) {
+async function pushAll(env, msg, ttl = 3600) {
   const list = await subs(env); if (!list.length) return [];
   const v = await vapidKeys(env); const subject = env.APP_URL || 'mailto:grind-app@users.noreply.github.com';
   const keep = [], results = [];
   for (const s of list) {
     try {
-      const r = await fetch(s.endpoint, { method: 'POST', headers: { TTL: '3600', Urgency: 'high', 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', Authorization: await vapidHeader(s.endpoint, v, subject) }, body: await encryptPayload(s, JSON.stringify(msg)) });
+      const r = await fetch(s.endpoint, { method: 'POST', headers: { TTL: String(ttl), Urgency: 'high', 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', Authorization: await vapidHeader(s.endpoint, v, subject) }, body: await encryptPayload(s, JSON.stringify(msg)) });
       results.push(r.status); if (r.status !== 404 && r.status !== 410) keep.push(s);
     } catch (e) { results.push('error'); keep.push(s); }
   }
   if (keep.length !== list.length) await setMeta(env, 'subs', JSON.stringify(keep));
   return results;
 }
+
+/* ---------- rest timer: the app goes to sleep when you leave it, so the server sends the "go" push ---------- */
+export class RestTimer extends DurableObject {
+  async start(t) { await this.ctx.storage.put('t', t); await this.ctx.storage.setAlarm(t.end); }
+  async stop() { await this.ctx.storage.deleteAlarm(); await this.ctx.storage.delete('t'); }
+  async alarm() {
+    const t = await this.ctx.storage.get('t'); await this.ctx.storage.delete('t');
+    if (!t || Date.now() - t.end > 60000) return; // a stale alarm is useless; skip it
+    await ensureSchema(this.env);
+    await pushAll(this.env, { title: "Rest's over.", body: t.ex ? `Next set of ${t.ex}. Get up.` : 'Next set. Get up.', tag: 'rest', kind: 'rest', url: './' }, 60);
+  }
+}
+const restTimer = env => env.REST.get(env.REST.idFromName('rest'));
 
 /* ---------- Gemini ---------- */
 async function gemini(env, { prompt, image, json: asJson, model }) {
@@ -213,7 +228,13 @@ async function handle(req, env) {
     const list = (await subs(env)).filter(s => s.endpoint !== sub.endpoint); list.push({ endpoint: sub.endpoint, keys: sub.keys, at: Date.now() });
     await setMeta(env, 'subs', JSON.stringify(list.slice(-5))); return json({ ok: true, devices: list.length });
   }
-  if (p === '/api/test-push' && req.method === 'POST') return json({ results: await pushAll(env, { title: 'Grind is live.', body: "Notifications work. Now there's no excuse.", tag: 'test', url: './' }) });
+  if (p === '/api/timer' && req.method === 'POST') {
+    const b = await req.json().catch(() => ({})); const ms = Number(b.ms);
+    if (!(ms > 0 && ms <= 30 * 60000)) return json({ error: 'Bad time' }, 400);
+    await restTimer(env).start({ end: Date.now() + ms, ex: String(b.ex || '').slice(0, 60) }); return json({ ok: true });
+  }
+  if (p === '/api/timer' && req.method === 'DELETE') { await restTimer(env).stop(); return json({ ok: true }); }
+  if (p === '/api/test-push'&& req.method === 'POST') return json({ results: await pushAll(env, { title: 'Grind is live.', body: "Notifications work. Now there's no excuse.", tag: 'test', url: './' }) });
   return json({ error: 'Not found' }, 404);
 }
 

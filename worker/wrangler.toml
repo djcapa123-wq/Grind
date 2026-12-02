@@ -6,6 +6,14 @@ workers_dev = true
 [triggers]
 crons = ["*/5 * * * *"]
 
+[[durable_objects.bindings]]
+name = "REST"
+class_name = "RestTimer"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RestTimer"]
+
 [[d1_databases]]
 binding = "DB"
 database_name = "grind"

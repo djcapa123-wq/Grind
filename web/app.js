@@ -103,8 +103,10 @@ function tick() {
 function toast(title, body, kind) { const el = document.createElement('div'); el.className = 'toast' + (kind === 'roast' ? ' roast' : ''); el.innerHTML = `<div><b></b><span></span></div><button class="x" aria-label="Dismiss">×</button>`; el.querySelector('b').textContent = title; el.querySelector('span').textContent = body; el.querySelector('.x').onclick = () => el.remove(); $('#toasts').prepend(el); setTimeout(() => el.remove(), 9000); }
 
 /* ---------- rest timer ---------- */
-let tEnd = LS.get('timer') || 0, tInt;
-function startTimer(sec) { tEnd = Date.now() + sec * 1000; LS.set('timer', tEnd); runTimer(); }
+let tEnd = LS.get('timer') || 0, tEx = '', tInt;
+function startTimer(sec, ex) { tEnd = Date.now() + sec * 1000; tEx = ex || ''; LS.set('timer', tEnd); runTimer(); syncTimer(); }
+// The countdown only ticks while the app is open, so the server also gets the time left and pushes "Rest's over" when it hits zero.
+function syncTimer() { if (!pushOn() || !API.tok) return; const ms = tEnd - Date.now(); (ms > 0 ? api('/api/timer', { method: 'POST', body: JSON.stringify({ ms, ex: tEx }) }) : api('/api/timer', { method: 'DELETE' })).catch(() => {}); }
 function runTimer() { clearInterval(tInt); const el = $('#timer'); if (!tEnd) { el.style.display = 'none'; return; } el.style.display = 'block'; const up = () => { const left = Math.round((tEnd - Date.now()) / 1000); if (left <= 0) { el.classList.add('done'); $('#clk').textContent = 'Go'; if (left < -1 && left > -3) { try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) { } } if (left < -60) { tEnd = 0; LS.set('timer', 0); el.style.display = 'none'; el.classList.remove('done'); clearInterval(tInt); } } else { el.classList.remove('done'); $('#clk').textContent = Math.floor(left / 60) + ':' + pad(left % 60); } }; up(); tInt = setInterval(up, 500); }
 
 /* ---------- lifting helpers ---------- */
@@ -116,7 +118,8 @@ function liftSes(d, sid, create) {
   const L = { st: 'planned', ex: Pl.ex.map(([n, s, lo, hi, o = {}]) => { const ps = dl ? Math.max(1, Math.round(s * 2 / 3)) : s; const last = lastFor(n, d); const lw = last ? (last.e.sets.filter(x => x.done && !x.x).map(x => x.w).find(w => w !== '' && w != null) ?? '') : ''; return { n, lo, hi, c: !!o.c, side: !!o.side, sec: !!o.sec, sets: Array.from({ length: ps }, () => ({ w: o.sec ? '' : lw, r: '', rir: '', done: false })) }; }) };
   if (create) { const o = day(d); o.lift = o.lift || {}; o.lift[sid] = L; } return L;
 }
-function setsStr(e) { return e.sets.filter(s => s.done).map(s => (s.w !== '' && s.w != null ? s.w + '×' : '') + s.r + (e.sec ? 's' : '')).join(', '); }
+const wr = (w, r, sec) => (w !== '' && w != null ? w + '×' : '') + r + (sec ? 's' : '');
+function setsStr(e) { return e.sets.filter(s => s.done).map(s => wr(s.w, s.r, e.sec) + ((s.drops || []).filter(x => num(x.r) != null).map(x => ' ↓' + wr(x.w, x.r)).join(''))).join(', '); }
 function suggest(e, d) {
   if (e.sec || e.x) return null; const last = lastFor(e.n, d); if (!last) return null; const le = last.e; const pl = le.sets.filter(s => !s.x); const w = num(pl.find(s => num(s.w) != null)?.w); const txt = 'Last (' + fmtDate(last.date) + '): ' + setsStr(le);
   if (!pl.length || !pl.every(s => s.done && num(s.r) != null)) return { k: 'hold', txt: txt + '. Finish all the sets before adding weight.' };
@@ -234,11 +237,18 @@ function liftCard(d, s) {
     h += `<div class="ex"><div class="exh"><span class="nm">${esc(e.n)}</span>${e.x ? '<span class="chip acc">Extra</span>' : `<span class="chip">${plan} × ${e.lo != null ? esc(rng) : '—'}${e.side ? ' per side' : ''}</span>`}<span class="tiny mute">${e.c ? 'rest 2–3 min' : 'rest 60–90 s'}</span></div>`;
     if (sg) h += `<div class="tiny" style="margin-top:4px;color:${sg.k === 'up' ? 'var(--ok)' : 'var(--mute)'}">${esc(sg.txt)}${sg.k === 'up' ? ` <button class="btn sm ok" data-a="bump" data-s="${s.id}" data-i="${i}" data-v="${sg.w}">Use ${f1(sg.w)} lb</button>` : ''}</div>`;
     h += `<div class="sets"><div class="set hd"><span>Set</span><span>${e.sec ? 'Load' : 'lb'}${/DB/.test(e.n) ? ' each' : ''}</span><span>${e.sec ? 'Seconds' : 'Reps'}</span><span>RIR</span><span></span></div>`;
+    const open = e.sets.findIndex(y => !y.done);
     e.sets.forEach((x, j) => { h += `<div class="set${x.done ? ' done' : ''}"><span class="no${x.x ? ' x' : ''}">${x.x ? '+' : j + 1}</span>
    <input type="number" inputmode="decimal" step="any" aria-label="Weight" data-ch="set" data-s="${s.id}" data-i="${i}" data-j="${j}" data-k="w" value="${esc(x.w)}" placeholder="${e.sec ? 'BW' : '—'}">
    <input type="number" inputmode="numeric" aria-label="Reps" data-ch="set" data-s="${s.id}" data-i="${i}" data-j="${j}" data-k="r" value="${esc(x.r)}" placeholder="${esc(e.lo != null ? e.lo + '–' + e.hi : '')}">
    <input type="number" inputmode="numeric" aria-label="Reps in reserve" data-ch="set" data-s="${s.id}" data-i="${i}" data-j="${j}" data-k="rir" value="${esc(x.rir)}" placeholder="—">
-   <button class="chk${x.done ? ' on' : ''}" data-a="setdone" data-s="${s.id}" data-i="${i}" data-j="${j}" aria-label="Mark set done" aria-pressed="${x.done}">✓</button></div>`; });
+   <button class="chk${x.done ? ' on' : ''}" data-a="setdone" data-s="${s.id}" data-i="${i}" data-j="${j}" aria-label="Mark set done" aria-pressed="${x.done}">✓</button></div>`;
+     const at = `data-s="${s.id}" data-i="${i}" data-j="${j}"`;
+     (x.drops || []).forEach((dr, k) => { h += `<div class="set drop"><span class="no">↓</span>
+   <input type="number" inputmode="decimal" step="any" aria-label="Drop set weight" data-ch="drop" ${at} data-d="${k}" data-k="w" value="${esc(dr.w)}" placeholder="—">
+   <input type="number" inputmode="numeric" aria-label="Drop set reps" data-ch="drop" ${at} data-d="${k}" data-k="r" value="${esc(dr.r)}" placeholder="reps">
+   <span class="tiny mute">drop</span><button class="dx" data-a="droprm" ${at} data-d="${k}" aria-label="Remove drop set">×</button></div>`; });
+     if (!e.sec && (x.done || j === open)) h += `<button class="dropadd" data-a="dropadd" ${at}>+ drop set</button>`; });
     h += `</div><div class="row" style="margin-top:6px"><button class="btn sm" data-a="addset" data-s="${s.id}" data-i="${i}">+ Set</button>${e.sets.some(x => x.x) ? `<button class="btn sm ghost" data-a="rmset" data-s="${s.id}" data-i="${i}">Remove extra set</button>` : ''}${e.x ? `<button class="btn sm ghost" data-a="rmex" data-s="${s.id}" data-i="${i}">Remove exercise</button>` : ''}</div></div>`;
   });
   h += `<div class="ex"><div class="row"><input type="text" id="nx-${s.id}" placeholder="Add an exercise (e.g. Cable fly)" style="flex:1"><button class="btn" data-a="addex" data-s="${s.id}">+ Add</button></div></div>
@@ -420,13 +430,16 @@ const A = {
   sxrm(el) { delete day(S.cur).study[el.dataset.s]; saveDay(S.cur); forceRender(); },
   stadd() { (S.set.study = S.set.study || []).push({ d: 2, time: '19:30', min: 45 }); saveSet(); forceRender(); },
   strm(el) { S.set.study.splice(+el.dataset.i, 1); saveSet(); forceRender(); },
-  tadd(el) { if (!tEnd) return; tEnd += (+el.dataset.v) * 1000; LS.set('timer', tEnd); runTimer(); },
-  tstop() { tEnd = 0; LS.set('timer', 0); runTimer(); },
+  tadd(el) { if (!tEnd) return; tEnd += (+el.dataset.v) * 1000; LS.set('timer', tEnd); runTimer(); syncTimer(); },
+  tstop() { tEnd = 0; LS.set('timer', 0); runTimer(); syncTimer(); },
   water(el) { const d = day(S.cur); (d.water = d.water || []).push({ id: uid(), t: Date.now(), oz: +el.dataset.v }); saveDay(S.cur); forceRender(); },
   wundo() { const d = day(S.cur); if (d.water && d.water.length) { const w = d.water.pop(); markDel(S.cur, w.id); saveDay(S.cur); forceRender(); } },
   supp(el) { const d = day(S.cur); d.supps = d.supps || {}; const v = el.dataset.s; d.supps[el.dataset.v] = d.supps[el.dataset.v] === v ? null : v; saveDay(S.cur); forceRender(); },
   check(el) { const d = day(S.cur); d.check = d.check || {}; const k = el.dataset.k, v = +el.dataset.v; d.check[k] = d.check[k] === v ? null : v; saveDay(S.cur); forceRender(); },
-  setdone(el) { const { s, i, j } = el.dataset; const L = liftMut(S.cur, s); const e = L.ex[i], x = e.sets[j]; if (!x.done && num(x.r) == null) { toast('Reps first.', 'Enter what you actually did, then tick it.', ''); return; } x.done = !x.done; saveDay(S.cur); if (x.done && S.cur === today()) startTimer(e.sec ? 45 : e.c ? 150 : 75); forceRender(); },
+  setdone(el) { const { s, i, j } = el.dataset; const L = liftMut(S.cur, s); const e = L.ex[i], x = e.sets[j]; if (!x.done && num(x.r) == null) { toast('Reps first.', 'Enter what you actually did, then tick it.', ''); return; } x.done = !x.done; saveDay(S.cur); if (x.done && S.cur === today()) startTimer(e.sec ? 45 : e.c ? 150 : 75, e.n); forceRender(); },
+  // Drop set: same set, lighter weight, straight to failure. Starts ~20% lighter than the weight before it.
+  dropadd(el) { const { s, i, j } = el.dataset; const x = liftMut(S.cur, s).ex[i].sets[j]; const ds = x.drops || (x.drops = []); const prev = num((ds[ds.length - 1] || x).w); ds.push({ w: prev ? Math.max(5, Math.round(prev * 0.8 / 5) * 5) : '', r: '' }); saveDay(S.cur); forceRender(); },
+  droprm(el) { const { s, i, j, d } = el.dataset; const x = liftMut(S.cur, s).ex[i].sets[j]; (x.drops || []).splice(+d, 1); if (x.drops && !x.drops.length) delete x.drops; saveDay(S.cur); forceRender(); },
   addset(el) { const L = liftMut(S.cur, el.dataset.s); const e = L.ex[el.dataset.i]; const lw = [...e.sets].reverse().find(x => x.w !== '')?.w ?? ''; e.sets.push({ w: lw, r: '', rir: '', done: false, x: 1 }); saveDay(S.cur); forceRender(); },
   rmset(el) { const L = liftMut(S.cur, el.dataset.s); const e = L.ex[el.dataset.i]; const k = e.sets.map(x => !!x.x).lastIndexOf(true); if (k >= 0) e.sets.splice(k, 1); saveDay(S.cur); forceRender(); },
   rmex(el) { const L = liftMut(S.cur, el.dataset.s); L.ex.splice(+el.dataset.i, 1); saveDay(S.cur); forceRender(); },
@@ -475,6 +488,8 @@ const CH = {
   dv(el) { const d = day(S.cur); d[el.dataset.k] = num(el.value); saveDay(S.cur); },
   sleep(el) { const d = day(S.cur); d.sleep = d.sleep || {}; d.sleep[el.dataset.k] = el.type === 'time' ? el.value : num(el.value); saveDay(S.cur); },
   set(el) { const { s, i, j, k } = el.dataset; const L = liftMut(S.cur, s); L.ex[i].sets[j][k] = el.value === '' ? '' : Number(el.value); saveDay(S.cur); },
+  // Logging a drop's reps on a ticked set means the drop is done, so the rest timer restarts from there.
+  drop(el) { const { s, i, j, d, k } = el.dataset; const e = liftMut(S.cur, s).ex[i]; const x = e.sets[j]; const dr = x.drops && x.drops[d]; if (!dr) return; dr[k] = el.value === '' ? '' : Number(el.value); saveDay(S.cur); if (k === 'r' && el.value !== '' && x.done && S.cur === today()) startTimer(e.c ? 150 : 75, e.n); },
   cardio(el) { const d = day(S.cur); d.cardio = d.cardio || {}; const C = d.cardio[el.dataset.s] || (d.cardio[el.dataset.s] = {}); C[el.dataset.k] = el.dataset.k === 'type' ? el.value : num(el.value); saveDay(S.cur); },
   famt(el) { const d = day(S.cur); const e = (d.food || []).find(x => x.id === el.dataset.id); const v = num(el.value); if (e && v != null && v >= 0) { e.amt = v; saveDay(S.cur); } },
   tg(el) { const v = num(el.value); if (v != null && v >= 0) { S.set.tg[el.dataset.k] = v; saveSet(); } },
