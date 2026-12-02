@@ -80,6 +80,15 @@ export const DEF = {
   study: [{ d: 1, time: '19:45', min: 45 }, { d: 4, time: '19:45', min: 45 }, { d: 0, time: '11:00', min: 60 }],
   supps: [{ id: 'creat', name: 'Creatine 5 g', time: '12:00', on: false }, { id: 'fish', name: 'Fish oil', time: '19:00', on: false }, { id: 'mag', name: 'Magnesium', time: '20:30', on: false }]
 };
+// One-off overrides by date. Replaces that day's normal program; the regular schedule resumes automatically after.
+// Week of Nov 30 2026: missed Mon/Tue, so Wed–Fri run as upper/lower (Sat Legs B unchanged). Back to normal Mon Dec 7.
+export const OVERRIDE = {
+  '2026-12-02': { title: 'Upper A', ses: [{ id: 'pm', kind: 'lift', time: '17:00' }, { id: 'pm2', kind: 'cardio', plan: 'easy', time: '18:15', quiet: 1 }], ex: [
+    ['Barbell bench press', 4, 5, 8, { c: 1 }], ['Pull-ups or lat pulldown', 4, 6, 10, { c: 1 }], ['Incline DB press', 3, 8, 10, { c: 1 }], ['Chest-supported row', 3, 6, 10, { c: 1 }], ['Seated DB shoulder press', 3, 6, 10, { c: 1 }], ['Reverse pec deck', 2, 12, 20], ['Rope triceps pushdown', 2, 10, 15], ['EZ-bar curl', 2, 8, 12]] },
+  '2026-12-03': { title: 'Legs A', ses: [{ id: 'pm', kind: 'lift', time: '17:00' }], ex: DAYS[3].ex },
+  '2026-12-04': { title: 'Upper B', ses: [{ id: 'am', kind: 'cardio', plan: 'walk', time: '06:30' }, { id: 'pm', kind: 'lift', time: '17:00' }], ex: [
+    ['Incline machine or Smith press', 4, 8, 12, { c: 1 }], ['Neutral-grip lat pulldown', 3, 8, 12, { c: 1 }], ['Flat DB press', 3, 10, 12, { c: 1 }], ['Seated cable row', 3, 10, 12, { c: 1 }], ['DB lateral raise', 3, 12, 20], ['Cable rear-delt fly', 2, 12, 20], ['Overhead cable triceps extension', 2, 10, 15], ['Hammer curl', 2, 10, 15]] }
+};
 export function fillSettings(s) {
   s = s || {};
   for (const k in DEF) if (s[k] == null) s[k] = clone(DEF[k]);
@@ -96,8 +105,8 @@ export function cardioPlan(k, wi) {
   return { name: 'Incline walk', equip: 'Treadmill', rounds: 0, min: v, desc: `${v} min at 3.0–3.5 mph, 8–12% incline. Steady, no hand-holding the rails.` };
 }
 export function planFor(ctx, d) {
-  const dow = pd(d).getDay(); const P = DAYS[dow]; const wi = weekInfo(ctx, d);
-  const ses = P.ses.map(s => { const t = (dow === 6 && s.kind === 'lift') ? ctx.set.satTime : s.time; return s.kind === 'cardio' ? { ...s, time: t, ...cardioPlan(s.plan, wi) } : { ...s, time: t, name: P.title }; });
+  const dow = pd(d).getDay(); const P = OVERRIDE[d] || DAYS[dow]; const wi = weekInfo(ctx, d);
+  const ses = P.ses.map(s => { const t = (dow === 6 && s.kind === 'lift' && !OVERRIDE[d]) ? ctx.set.satTime : s.time; return s.kind === 'cardio' ? { ...s, time: t, ...cardioPlan(s.plan, wi) } : { ...s, time: t, name: P.title }; });
   (ctx.set.study || []).forEach((st, i) => { if (+st.d === dow && st.time) ses.push({ id: 'st' + i, kind: 'study', time: st.time, min: +st.min || 45, name: 'FE study' }); });
   ses.sort((a, b) => hm(a.time) - hm(b.time));
   return { dow, title: P.title, ex: P.ex, wi, ses };
@@ -152,7 +161,7 @@ export function reminders(ctx, d) {
       const line = STUDY_ROAST[(pd(d).getDate() + hm(s.time)) % STUDY_ROAST.length];
       add(mhm(hm(s.time) - 30), 'study', 'FE study in 30.', () => line, open);
       add(s.time, 'study', 'FE study. Now.', () => `${s.min} minutes. Open Claude and say "FE study" and we'll pick up where you left off.`, open);
-    } else add(mhm(hm(s.time) - 30), 'roast', `${s.name} in 30.`, () => roastLine(ctx, d, s.id), open);
+    } else if (!s.quiet) add(mhm(hm(s.time) - 30), 'roast', `${s.name} in 30.`, () => roastLine(ctx, d, s.id), open);
   }
   for (const sp of ctx.set.supps) if (sp.on) add(sp.time, 'supps', sp.name + '.', () => 'Take it and tap it off on Today.', () => !(day().supps || {})[sp.id]);
   const nxt = addD(d, 1); const bed = mhm(hm(wakeFor(ctx, nxt)) - 480); const nf = planFor(ctx, nxt).ses.find(s => s.kind !== 'study');
