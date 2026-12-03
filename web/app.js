@@ -91,8 +91,11 @@ async function logout(msg, keepPush) {
 }
 
 /* ---------- AI (free Gemini via your worker) ---------- */
-async function ai(prompt, { json, image } = {}) {
-  const r = await api('/api/ai', { method: 'POST', body: JSON.stringify({ prompt, json: !!json, image, model: S.set.model }) });
+// Chat asks for the stronger free model first and drops to the lite one if that's busy or missing.
+async function ai(prompt, { json, image, model } = {}) {
+  let r;
+  try { r = await api('/api/ai', { method: 'POST', body: JSON.stringify({ prompt, json: !!json, image, model: model || S.set.model }) }); }
+  catch (e) { if (!model || model === S.set.model || e.code === 'offline' || e.code === 'auth') throw e; r = await api('/api/ai', { method: 'POST', body: JSON.stringify({ prompt, json: !!json, image, model: S.set.model }) }); }
   if (!json) return r.text;
   try { return JSON.parse(r.text); } catch (e) { const m = r.text.match(/[\[{][\s\S]*[\]}]/); if (m) try { return JSON.parse(m[0]); } catch (e2) { } throw { code: 'invalid_json' }; }
 }
@@ -240,10 +243,12 @@ function vToday(d) {
  <div class="bar"><i class="${wtr >= T.water ? 'ok' : ''}" style="width:${Math.min(100, wtr / T.water * 100)}%"></i></div>
  <div class="tiny mute" style="margin-top:6px">${nm ? `Next: ${nm[1]} oz by ${t12(nm[0])} (${f1(nm[1] - wtr)} to go). These are running totals.` : 'Goal hit. Keep sipping with thirst.'}</div>
  <div class="qa">${[8, 12, 16, 16.9, 20, 24, 32].map(o => `<button class="btn" data-a="water" data-v="${o}">+${o}</button>`).join('')}<button class="btn ghost" data-a="wundo" ${D.water && D.water.length ? '' : 'disabled'}>Undo</button></div></section>`;
-  h += `<section class="card"><h3>Ask the coach</h3><p class="tiny mute" style="margin:0 0 8px">Free AI. Type it like a text: "chipotle bowl, chicken, white rice, black beans" · "192 this morning" · "slept 11 to 6" · "how am I doing this week?"</p>
- <textarea id="aiTxt" placeholder="What did you eat, drink or do?">${esc(S.aiDraft || '')}</textarea>
- <div class="row" style="margin-top:8px"><button class="btn pri" data-a="ai" ${S.busy ? 'disabled' : ''}>${S.busy ? 'Working…' : 'Send'}</button><label class="btn" style="display:inline-flex;align-items:center">Photo<input type="file" id="aiImg" accept="image/*" hidden></label><span class="tiny mute" id="imgName">${esc(S.aiImg ? S.aiImg.name || 'photo' : '')}</span></div>
- <div id="aiOut">${aiResult()}</div></section>`;
+  const chat = (D.coach || []).slice(-12);
+  h += `<section class="card"><div class="row"><h3 style="margin:0">Coach</h3>${chat.length ? '<button class="btn sm ghost sp" data-a="chatclear">Clear chat</button>' : ''}</div>
+ ${chat.length ? `<div class="chat">${chat.map(m => `<div class="msg ${m.who === 'me' ? 'me' : 'ai'}">${m.img ? '<span class="tiny mute">📷 photo</span>\n' : ''}${esc(m.text)}</div>`).join('')}${S.ai && S.ai.wait ? '<div class="msg ai mute">Thinking…</div>' : ''}</div>` : `<p class="tiny mute" style="margin:6px 0 8px">Ask anything or tell it what you did. "What should I eat tonight to hit protein?" · "chicken bowl and a Coke for lunch" · "my shoulder hurts on bench, swap?" · "how am I doing this week?"</p>${S.ai && S.ai.wait ? '<p class="ai-out mute">Thinking…</p>' : ''}`}
+ <div id="aiOut">${aiResult()}</div>
+ <textarea id="aiTxt" placeholder="Ask the coach, or log food, water, weight, sleep…" style="margin-top:8px">${esc(S.aiDraft || '')}</textarea>
+ <div class="row" style="margin-top:8px"><button class="btn pri" data-a="ai" ${S.busy ? 'disabled' : ''}>${S.busy ? 'Working…' : 'Send'}</button><label class="btn" style="display:inline-flex;align-items:center">Photo<input type="file" id="aiImg" accept="image/*" hidden></label><span class="tiny mute" id="imgName">${esc(S.aiImg ? S.aiImg.name || 'photo' : '')}</span></div></section>`;
   const sl = D.sleep || {}; const sh = sleepHrs(sl);
   if (tracks('weight') || tracks('steps') || tracks('sleep')) h += `<section class="card"><h3>Body</h3><div class="grid2">
  ${tracks('weight') ? `<label class="f">Morning weight (lb)<input type="number" inputmode="decimal" step="0.1" data-ch="dv" data-k="weight" value="${esc(D.weight ?? '')}" placeholder="lb"></label>` : ''}
@@ -273,8 +278,8 @@ function wheelCard(d) {
   <div class="chk2">${day.map(x => `<span class="chip ${x.done ? 'ok' : ''}">${x.done ? '✓' : '○'} ${esc(x.label)}</span>`).join('')}</div></section>`;
 }
 function aiResult() {
-  const A = S.ai; if (!A) return ''; if (A.err) return `<p class="ai-out" style="color:var(--bad)">${esc(A.err)}</p>`; if (A.wait) return `<p class="ai-out mute">Thinking…</p>`; const r = A.res; if (!r) return '';
-  let h = r.reply ? `<p class="ai-out">${esc(r.reply)}</p>` : '';
+  const A = S.ai; if (!A) return ''; if (A.err) return `<p class="ai-out" style="color:var(--bad)">${esc(A.err)} Your message is still in the box.</p>`; if (A.wait) return ''; const r = A.res; if (!r) return '';
+  let h = '';
   if (A.saved) return h + `<p class="tiny" style="color:var(--ok);font-weight:700">Saved to your log.</p>`;
   const fs = r.foods || []; const ex = []; if (num(r.water_oz)) ex.push(['water', `+${f1(r.water_oz)} oz water`]); if (num(r.weight_lb)) ex.push(['weight', `Weight ${f1(r.weight_lb)} lb`]); if (num(r.steps)) ex.push(['steps', `${f0(r.steps)} steps`]); if (r.sleep && r.sleep.bed && r.sleep.wake) ex.push(['sleep', `Sleep ${t12(r.sleep.bed)} to ${t12(r.sleep.wake)}`]);
   if (!fs.length && !ex.length) return h;
@@ -601,6 +606,7 @@ Reply with ONLY JSON: [{"n": "exercise name, under 5 words", "why": "under 10 wo
   ibdel(el) { const id = el.dataset.id; delete S.inbox[id]; cache(); queue('inbox/' + id, null); forceRender(); },
   ibretry(el) { const x = S.inbox[el.dataset.id]; if (!x) return; x.status = 'pending'; delete x.err; queue('inbox/' + el.dataset.id, x); forceRender(); },
   ai() { askAI(); }, aisave() { aiSave(); }, aiclear() { S.ai = null; forceRender(); },
+  chatclear() { const D = day(S.cur); D.coach = []; saveDay(S.cur); S.ai = null; forceRender(); },
   review() { writeReview(); },
   testroast() { toast('Push A in 30.', P.ROAST[S.set.roast][Math.floor(Math.random() * 10)], 'roast'); },
   async freshroast() { if (S.busy) return; S.busy = true; forceRender(); try { const t = await ai(`Write ONE short, mean, funny gym roast (max 20 words) to get ${S.set.prof ? S.set.prof.name : 'a 24-year-old guy'} off the couch and to the gym in 30 minutes. Roast their excuses and effort, never their body or weight. Level: ${S.set.roast}. No hashtags, no emoji, no quotes. Reply with only the line.`); toast('Fresh roast.', t.trim(), 'roast'); } catch (e) { toast('No roast.', errMsg(e), ''); } S.busy = false; forceRender(); },
@@ -654,25 +660,63 @@ function weekSummary(end) {
     return `${d} (${DOW[pd(d).getDay()]}): food ${(D.food || []).length ? Math.round(t.kcal) + ' kcal, ' + Math.round(t.p) + ' g protein' : 'not logged'}; water ${f1(water(d))} oz; weight ${D.weight ?? '—'}; waist ${D.waist ?? '—'}; steps ${D.steps ?? '—'}; sleep ${f1(sleepHrs(D.sleep))} h; check-in ${JSON.stringify(D.check || {})}; sessions: ${ses || 'rest day'}${xc ? '; extra cardio: ' + xc : ''}`;
   }).join('\n');
 }
+// Everything the coach should know about today, so it answers with real numbers.
+function todayDetail(d) {
+  const D = S.days[d] || {}, t = totals(d), T = S.set.tg, Pl = planFor(d), L = [];
+  if (tracks('food')) {
+    L.push(`Food so far: ${Math.round(t.kcal)} kcal, ${Math.round(t.p)} g protein, ${Math.round(t.c)} g carbs, ${Math.round(t.f)} g fat. Left today: ${Math.round(T.kcal - t.kcal)} kcal, ${Math.round(T.p - t.p)} g protein.`);
+    const F = D.food || []; if (F.length) L.push('Eaten: ' + F.map(f => { const k = f.per && f.per.kcal != null ? Math.round(f.per.kcal * (f.amt / (f.base || f.amt || 1))) : '?'; return `${f.name} (${k} kcal)`; }).join('; '));
+  }
+  if (tracks('water')) L.push(`Water: ${f1(water(d))} of ${T.water} oz.`);
+  if (tracks('weight') && num(D.weight) != null) L.push(`Weight this morning: ${D.weight} lb.`);
+  if (tracks('sleep') && sleepHrs(D.sleep) != null) L.push(`Slept ${f1(sleepHrs(D.sleep))} h.`);
+  if (tracks('steps') && num(D.steps) != null) L.push(`Steps: ${D.steps} of ${T.steps}.`);
+  for (const sx of Pl.ses) {
+    const st = sesStatus(d, sx);
+    if (sx.kind === 'lift') { const ls = (D.lift || {})[sx.id]; const ex = ls ? ls.ex : (Pl.ex || []).map(e => ({ n: e[0], lo: e[2], hi: e[3], sets: Array(e[1]).fill({}) })); L.push(`${sx.name} lift at ${t12(sx.time)} (${st}): ` + ex.map(e => `${e.n} ${e.sets.length}x${e.lo}-${e.hi}${e.sets.some(x => x.done) ? ' [done: ' + e.sets.filter(x => x.done).map(x => (x.w ? x.w + '×' : '') + x.r).join(', ') + ']' : ''}`).join('; ')); }
+    else L.push(`${sx.name} ${sx.min || ''} min at ${t12(sx.time)} (${st}).`);
+  }
+  if (!Pl.ses.length) L.push('Rest day: nothing scheduled.');
+  return L.join('\n');
+}
 async function askAI() {
   const txt = (($('#aiTxt') && $('#aiTxt').value) || S.aiDraft || '').trim(); S.aiDraft = txt; const img = S.aiImg; if (!txt && !img) return;
-  const d = S.cur; const t = totals(d); const T = S.set.tg; S.busy = true; S.ai = { wait: true }; forceRender();
-  const image = img ? await shrink(img) : null;
-  const prompt = `You are the food and habit logger inside a personal fitness app for ${aboutMe()}. Tone: blunt, funny gym buddy, a little mean, never about their body. Keep reply to 1-3 short sentences.
-Date being logged: ${d} (${DOW[pd(d).getDay()]}). Time now: ${new Date().toTimeString().slice(0, 5)}.
-So far that day: ${Math.round(t.kcal)} kcal, ${Math.round(t.p)} g protein, ${f1(water(d))} oz water.
-Their saved foods (prefer these numbers when they match):
-${libText()}
-Last 7 days for context:
+  const d = S.cur; const T = S.set.tg; const pending = S.ai && S.ai.res && !S.ai.saved ? S.ai : null; S.busy = true; S.ai = { wait: true }; forceRender();
+  const image = img ? await shrink(img) : null; const thread = (day(d).coach || []).slice(-8);
+  const floor = S.set.prof && S.set.prof.sex === 'f' ? 1200 : 1500;
+  const ask = `You're the coach inside a fitness app, texting with ${aboutMe()}. You're their coach AND their logger.
+Do what they ask. Questions get a real, specific answer built on their numbers below (what to eat to hit protein, exercise swaps, form cues, how they're doing, what to do next, motivation). Things they say they ate, drank or did get logged. Often it's both.
+Tone: a blunt, funny gym buddy who actually knows the stuff. A little mean about excuses, never about their body. Plain text, no markdown symbols; "-" bullets are fine.
+Length: 1-2 sentences if they're only logging. For questions, answer the question first, then up to about 120 words of useful detail.
+Never leave the reply empty and never dodge the question. If something's unclear, give your best answer and ask one short follow-up.
+Safety: no diagnoses. For pain, injury or anything medical, give general tips and tell them to get it checked if it keeps up. Never push them below ${floor} kcal a day or toward extreme cuts.
+Now: ${d} (${DOW[pd(d).getDay()]}), ${new Date().toTimeString().slice(0, 5)}.
+Daily targets: ${T.kcal} kcal, ${T.p} g protein, ${T.c} g carbs, ${T.f} g fat, ${T.water} oz water, ${T.steps} steps, ${T.sleep} h sleep.
+Today:
+${todayDetail(d)}
+Last 7 days:
 ${weekSummary(d)}
-
-Their message: """${txt || '(photo only)'}"""${image ? '\nA photo is attached: identify each food and estimate portions. Say in the reply that portions are estimates.' : ''}
+Their saved foods (use these numbers when they match):
+${libText()}
+${thread.length ? 'Conversation so far today:\n' + thread.map(m => (m.who === 'me' ? 'Them: ' : 'You: ') + m.text).join('\n') + '\n' : ''}
+Their new message: "${txt || '(photo only)'}"${image ? '\nA photo is attached. If it is food, identify each item and estimate portions, and say portions are estimates. If it is something else (a label, a machine, a menu), use it to answer.' : ''}`;
+  const prompt = ask + `
 
 Reply with ONLY a JSON object:
 {"reply": string, "foods": [{"name": string, "meal": "lunch"|"pre"|"dinner"|"snack"|"other", "amt": number, "unit": string, "kcal": number, "p": number, "c": number, "f": number, "fib": number|null, "conf": "high"|"med"|"low"}], "water_oz": number|null, "weight_lb": number|null, "steps": number|null, "sleep": {"bed":"HH:MM","wake":"HH:MM"}|null}
-Rules: foods numbers are TOTALS for the amount eaten. Use null for anything unknown, never a made-up 0. Only include things they say they ate/drank/did; questions get an answer in "reply" and empty lists. Drinks with calories go in foods AND (if a drink) water_oz. If portions are unclear, assume a typical portion and set conf "low".`;
-  try { const r = await ai(prompt, { json: true, image }); if (!r || typeof r !== 'object') throw { code: 'invalid_json' }; r.foods = Array.isArray(r.foods) ? r.foods.filter(f => f && f.name) : []; S.ai = { res: r }; S.aiDraft = ''; S.aiImg = null; } catch (e) { S.ai = { err: errMsg(e) }; }
+Logging rules: foods numbers are TOTALS for the amount eaten. Only log what they say they already ate, drank or did, not what they're asking about or planning. Use null for unknown, never a made-up 0. Drinks with calories go in foods AND water_oz. Unclear portions: assume typical, conf "low".`;
+  const chatModel = S.set.chatModel || 'gemini-flash-latest';
+  try {
+    const r = await ai(prompt, { json: true, image, model: chatModel }); if (!r || typeof r !== 'object') throw { code: 'invalid_json' };
+    r.foods = Array.isArray(r.foods) ? r.foods.filter(f => f && f.name) : [];
+    const logs = r.foods.length || num(r.water_oz) || num(r.weight_lb) || num(r.steps) || (r.sleep && r.sleep.bed);
+    // If the AI comes back with nothing to say, ask again for a plain answer instead of going quiet.
+    if (!String(r.reply || '').trim()) r.reply = logs ? 'Got it. Check it below and save.' : String(await ai(ask + '\n\nAnswer them in plain text.', { image, model: chatModel })).trim();
+    const D = day(d); D.coach = [...(D.coach || []), { id: uid(), t: Date.now(), who: 'me', text: txt || '(photo)', img: !!image }, { id: uid(), t: Date.now(), who: 'ai', text: String(r.reply).slice(0, 2000) }].slice(-30); saveDay(d);
+    S.ai = logs ? { res: r } : pending; S.aiDraft = ''; S.aiImg = null; // an unsaved log offer stays until you save or discard it
+  } catch (e) { S.ai = pending ? { ...pending, err: errMsg(e) } : { err: errMsg(e) }; }
   S.busy = false; forceRender();
+  const c = $('.chat'); if (c) c.scrollTop = c.scrollHeight;
 }
 function aiSave() {
   const A2 = S.ai; if (!A2 || !A2.res) return; const r = A2.res; const sk = A2.skip || {}; const d = day(S.cur);

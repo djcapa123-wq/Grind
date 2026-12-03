@@ -132,6 +132,10 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .rem:first-child{border-top:0}
 .rem .tm{font:700 18px 'Barlow Condensed',sans-serif;width:54px;flex:none;font-variant-numeric:tabular-nums}
 .ai-out{white-space:pre-wrap;margin-top:10px;font-size:15px}
+.chat{display:flex;flex-direction:column;gap:8px;margin:10px 0 4px;max-height:420px;overflow-y:auto;overscroll-behavior:contain}
+.msg{white-space:pre-wrap;font-size:15px;line-height:1.4;padding:9px 12px;border-radius:14px;max-width:88%;overflow-wrap:anywhere}
+.msg.me{align-self:flex-end;background:color-mix(in srgb,var(--acc) 18%,var(--pan));border-bottom-right-radius:4px}
+.msg.ai{align-self:flex-start;background:var(--pan2);border-bottom-left-radius:4px}
 .prs{display:grid;gap:8px;margin-top:10px}
 .pr{display:grid;grid-template-columns:22px minmax(0,1fr) 64px 64px 64px;gap:5px;align-items:center;font-size:14px}
 .pr input{min-height:38px;padding:4px;text-align:center}
