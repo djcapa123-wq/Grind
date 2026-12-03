@@ -76,6 +76,7 @@ export const DEF = {
   tg: { kcal: 2300, p: 170, c: 225, f: 80, fib: 28, water: 100, steps: 8000, sleep: 7.5 },
   mil: [['07:30', 16], ['12:00', 40], ['16:30', 64], ['19:00', 88], ['21:00', 100]],
   rem: { wake: true, weigh: true, water: true, eat: true, protein: true, roast: true, supps: true, bed: true, review: true, study: true },
+  rest: { c: 150, o: 75, s: 45 }, // rest timer seconds: big lifts, everything else, timed holds
   roast: 'mean', autoInbox: true, waterEvery: 60, waterNag: true,
   study: [{ d: 1, time: '19:45', min: 45 }, { d: 4, time: '19:45', min: 45 }, { d: 0, time: '11:00', min: 60 }],
   supps: [{ id: 'creat', name: 'Creatine 5 g', time: '12:00', on: false }, { id: 'fish', name: 'Fish oil', time: '19:00', on: false }, { id: 'mag', name: 'Magnesium', time: '20:30', on: false }]
@@ -94,6 +95,7 @@ export function fillSettings(s) {
   for (const k in DEF) if (s[k] == null) s[k] = clone(DEF[k]);
   for (const k in DEF.tg) if (s.tg[k] == null) s.tg[k] = DEF.tg[k];
   for (const k in DEF.rem) if (s.rem[k] == null) s.rem[k] = DEF.rem[k];
+  for (const k in DEF.rest) if (s.rest[k] == null) s.rest[k] = DEF.rest[k];
   return s;
 }
 

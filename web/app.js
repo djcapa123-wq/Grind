@@ -104,6 +104,8 @@ function toast(title, body, kind) { const el = document.createElement('div'); el
 
 /* ---------- rest timer ---------- */
 let tEnd = LS.get('timer') || 0, tEx = '', tInt;
+const restFor = e => { const R = S.set.rest || {}; return (e.sec ? R.s : e.c ? R.c : R.o) || (e.sec ? 45 : e.c ? 150 : 75); };
+const mmss = sec => sec < 60 ? sec + ' s' : Math.floor(sec / 60) + ':' + pad(sec % 60);
 function startTimer(sec, ex) { tEnd = Date.now() + sec * 1000; tEx = ex || ''; LS.set('timer', tEnd); runTimer(); syncTimer(); }
 // The countdown only ticks while the app is open, so the server also gets the time left and pushes "Rest's over" when it hits zero.
 function syncTimer() { if (!pushOn() || !API.tok) return; const ms = tEnd - Date.now(); (ms > 0 ? api('/api/timer', { method: 'POST', body: JSON.stringify({ ms, ex: tEx }) }) : api('/api/timer', { method: 'DELETE' })).catch(() => {}); }
@@ -226,7 +228,7 @@ function vTrain(d) {
   for (const s of Pl.ses) h += s.kind === 'lift' ? liftCard(d, s) : s.kind === 'study' ? `<section class="card"><div class="row"><h3 style="margin:0">FE study · ${esc(t12(s.time))}</h3><button class="btn sm sp" data-a="tab" data-v="study">Open Study</button></div></section>` : cardioCard(d, s);
   const D = S.days[d] || {}; const xs = Object.entries(D.cardio || {}).filter(([k]) => k.startsWith('x'));
   h += `<section class="card"><h3>Extra cardio</h3>${xs.map(([k, c]) => extraCardio(k, c)).join('') || '<p class="empty">Want more? Add it here. It counts toward your weekly minutes.</p>'}<button class="btn" data-a="xcardio">+ Add extra cardio</button></section>
- <section class="card tiny mute">Rules: stop each working set with 1–2 reps left in the tank. Rest 2–3 min on big lifts, 60–90 s on the rest. A 90-minute window is a limit, not a goal. Sharp, radiating pain or tingling = stop that exercise.</section>`;
+ <section class="card tiny mute">Rules: stop each working set with 1–2 reps left in the tank. Rest ${mmss(restFor({ c: 1 }))} on big lifts, ${mmss(restFor({}))} on the rest (change it in Settings). A 90-minute window is a limit, not a goal. Sharp, radiating pain or tingling = stop that exercise.</section>`;
   return h;
 }
 function liftCard(d, s) {
@@ -234,7 +236,7 @@ function liftCard(d, s) {
   let h = `<section class="card" id="s-${s.id}"><div class="row"><h3 style="margin:0">${esc(s.name)} lift · ${esc(t12(s.time))}</h3><span class="chip ${c} sp">${l}</span></div><div class="tiny mute" style="margin:4px 0">${done} of ${all} sets done${L.start ? ' · started ' + new Date(L.start).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : ''}${L.end && L.start ? ' · ' + Math.round((L.end - L.start) / 60000) + ' min' : ''}</div>`;
   L.ex.forEach((e, i) => {
     const sg = suggest(e, d); const rng = e.sec ? `${e.lo}–${e.hi} s` : `${e.lo}–${e.hi} reps`; const plan = e.sets.filter(x => !x.x).length;
-    h += `<div class="ex"><div class="exh"><span class="nm">${esc(e.n)}</span>${e.x ? '<span class="chip acc">Extra</span>' : `<span class="chip">${plan} × ${e.lo != null ? esc(rng) : '—'}${e.side ? ' per side' : ''}</span>`}<span class="tiny mute">${e.c ? 'rest 2–3 min' : 'rest 60–90 s'}</span></div>`;
+    h += `<div class="ex"><div class="exh"><span class="nm">${esc(e.n)}</span>${e.x ? '<span class="chip acc">Extra</span>' : `<span class="chip">${plan} × ${e.lo != null ? esc(rng) : '—'}${e.side ? ' per side' : ''}</span>`}<span class="tiny mute">rest ${mmss(restFor(e))}</span></div>`;
     if (sg) h += `<div class="tiny" style="margin-top:4px;color:${sg.k === 'up' ? 'var(--ok)' : 'var(--mute)'}">${esc(sg.txt)}${sg.k === 'up' ? ` <button class="btn sm ok" data-a="bump" data-s="${s.id}" data-i="${i}" data-v="${sg.w}">Use ${f1(sg.w)} lb</button>` : ''}</div>`;
     h += `<div class="sets"><div class="set hd"><span>Set</span><span>${e.sec ? 'Load' : 'lb'}${/DB/.test(e.n) ? ' each' : ''}</span><span>${e.sec ? 'Seconds' : 'Reps'}</span><span>RIR</span><span></span></div>`;
     const open = e.sets.findIndex(y => !y.done);
@@ -399,6 +401,7 @@ function vSet() {
   const s = S.set; const T = s.tg; const tf = (k, l, step) => `<label class="f">${l}<input type="number" inputmode="decimal" step="${step || 1}" data-ch="tg" data-k="${k}" value="${esc(T[k])}"></label>`;
   return `<h2>Settings</h2><section class="card">${pushCard(false)}</section>
  <section class="card"><h3>Program</h3><div class="grid2"><label class="f">Week 1 starts (a Monday)<input type="date" data-ch="sv" data-k="start" value="${esc(s.start)}"></label><label class="f">Saturday lift time<input type="time" data-ch="sv" data-k="satTime" value="${esc(s.satTime)}"></label><label class="f">Weight jump when earned (lb)<input type="number" step="0.5" data-ch="sv" data-k="inc" value="${esc(s.inc)}"></label></div><p class="note">The 5-week cycle repeats: weeks 1–4 build cardio, week 5 is a deload. Edits here never rewrite workouts you've already logged.</p></section>
+ <section class="card"><h3>Rest between sets</h3><div class="grid2">${[['c', 'Big lifts', 60, 300], ['o', 'Other lifts', 30, 180], ['s', 'Timed holds', 15, 120]].map(([k, l, lo, hi]) => `<label class="f">${l}<select data-ch="rest" data-k="${k}">${Array.from({ length: (hi - lo) / 15 + 1 }, (_, n) => lo + n * 15).map(v => `<option value="${v}"${+s.rest[k] === v ? ' selected' : ''}>${mmss(v)}</option>`).join('')}</select></label>`).join('')}</div><p class="note">Big lifts are the main compound moves (presses, squats, rows, pulldowns). Timed holds are planks and the like. The timer starts when you tick a set; use −15 / +15 to tweak a single rest.</p></section>
  <section class="card"><h3>Daily targets</h3><div class="grid2">${tf('kcal', 'Calories')}${tf('p', 'Protein (g)')}${tf('c', 'Carbs (g)')}${tf('f', 'Fat (g)')}${tf('fib', 'Fiber (g)')}${tf('water', 'Water (oz)')}${tf('steps', 'Steps')}${tf('sleep', 'Sleep (h)', 0.5)}</div><p class="note">Macros as set: ${f0(T.p * 4 + T.c * 4 + T.f * 9)} kcal (P×4 + C×4 + F×9). Calories burned in workouts are not added back.</p></section>
  <section class="card"><h3>Reminders</h3>${[['wake', 'Wake up'], ['weigh', 'Morning weigh-in'], ['water', 'Water'], ['eat', 'Eat something'], ['protein', 'Protein check (7:30 pm)'], ['roast', 'Roast 30 min before every session'], ['supps', 'Supplements'], ['bed', 'Bedtime'], ['review', 'Sunday review'], ['study', 'FE study (30 min before + at start)']].map(([k, l]) => `<label class="row" style="padding:8px 0;border-top:1px solid var(--line)"><input type="checkbox" data-ch="rem" data-k="${k}" ${s.rem[k] ? 'checked' : ''} style="width:22px;height:22px;min-height:0"> <span style="flex:1">${l}</span>${k === 'roast' ? `<button class="btn sm" data-a="testroast" type="button">Preview</button>` : ''}</label>`).join('')}
  <div class="grid2" style="margin-top:10px"><label class="f">Water checks every<select data-ch="svn" data-k="waterEvery">${[30, 45, 60, 90, 120].map(m => `<option value="${m}"${+s.waterEvery === m ? ' selected' : ''}>${m} min</option>`).join('')}</select></label><label class="row small" style="align-self:end;min-height:44px"><input type="checkbox" data-ch="sv2" data-k="waterNag" ${s.waterNag ? 'checked' : ''} style="width:22px;height:22px;min-height:0"> Nudge me even when I'm on pace</label></div>
@@ -436,7 +439,7 @@ const A = {
   wundo() { const d = day(S.cur); if (d.water && d.water.length) { const w = d.water.pop(); markDel(S.cur, w.id); saveDay(S.cur); forceRender(); } },
   supp(el) { const d = day(S.cur); d.supps = d.supps || {}; const v = el.dataset.s; d.supps[el.dataset.v] = d.supps[el.dataset.v] === v ? null : v; saveDay(S.cur); forceRender(); },
   check(el) { const d = day(S.cur); d.check = d.check || {}; const k = el.dataset.k, v = +el.dataset.v; d.check[k] = d.check[k] === v ? null : v; saveDay(S.cur); forceRender(); },
-  setdone(el) { const { s, i, j } = el.dataset; const L = liftMut(S.cur, s); const e = L.ex[i], x = e.sets[j]; if (!x.done && num(x.r) == null) { toast('Reps first.', 'Enter what you actually did, then tick it.', ''); return; } x.done = !x.done; saveDay(S.cur); if (x.done && S.cur === today()) startTimer(e.sec ? 45 : e.c ? 150 : 75, e.n); forceRender(); },
+  setdone(el) { const { s, i, j } = el.dataset; const L = liftMut(S.cur, s); const e = L.ex[i], x = e.sets[j]; if (!x.done && num(x.r) == null) { toast('Reps first.', 'Enter what you actually did, then tick it.', ''); return; } x.done = !x.done; saveDay(S.cur); if (x.done && S.cur === today()) startTimer(restFor(e), e.n); forceRender(); },
   // Drop set: same set, lighter weight, straight to failure. Starts ~20% lighter than the weight before it.
   dropadd(el) { const { s, i, j } = el.dataset; const x = liftMut(S.cur, s).ex[i].sets[j]; const ds = x.drops || (x.drops = []); const prev = num((ds[ds.length - 1] || x).w); ds.push({ w: prev ? Math.max(5, Math.round(prev * 0.8 / 5) * 5) : '', r: '' }); saveDay(S.cur); forceRender(); },
   droprm(el) { const { s, i, j, d } = el.dataset; const x = liftMut(S.cur, s).ex[i].sets[j]; (x.drops || []).splice(+d, 1); if (x.drops && !x.drops.length) delete x.drops; saveDay(S.cur); forceRender(); },
@@ -489,7 +492,7 @@ const CH = {
   sleep(el) { const d = day(S.cur); d.sleep = d.sleep || {}; d.sleep[el.dataset.k] = el.type === 'time' ? el.value : num(el.value); saveDay(S.cur); },
   set(el) { const { s, i, j, k } = el.dataset; const L = liftMut(S.cur, s); L.ex[i].sets[j][k] = el.value === '' ? '' : Number(el.value); saveDay(S.cur); },
   // Logging a drop's reps on a ticked set means the drop is done, so the rest timer restarts from there.
-  drop(el) { const { s, i, j, d, k } = el.dataset; const e = liftMut(S.cur, s).ex[i]; const x = e.sets[j]; const dr = x.drops && x.drops[d]; if (!dr) return; dr[k] = el.value === '' ? '' : Number(el.value); saveDay(S.cur); if (k === 'r' && el.value !== '' && x.done && S.cur === today()) startTimer(e.c ? 150 : 75, e.n); },
+  drop(el) { const { s, i, j, d, k } = el.dataset; const e = liftMut(S.cur, s).ex[i]; const x = e.sets[j]; const dr = x.drops && x.drops[d]; if (!dr) return; dr[k] = el.value === '' ? '' : Number(el.value); saveDay(S.cur); if (k === 'r' && el.value !== '' && x.done && S.cur === today()) startTimer(restFor(e), e.n); },
   cardio(el) { const d = day(S.cur); d.cardio = d.cardio || {}; const C = d.cardio[el.dataset.s] || (d.cardio[el.dataset.s] = {}); C[el.dataset.k] = el.dataset.k === 'type' ? el.value : num(el.value); saveDay(S.cur); },
   famt(el) { const d = day(S.cur); const e = (d.food || []).find(x => x.id === el.dataset.id); const v = num(el.value); if (e && v != null && v >= 0) { e.amt = v; saveDay(S.cur); } },
   tg(el) { const v = num(el.value); if (v != null && v >= 0) { S.set.tg[el.dataset.k] = v; saveSet(); } },
@@ -497,6 +500,7 @@ const CH = {
   study(el) { const d = day(S.cur); d.study = d.study || {}; const X = d.study[el.dataset.s] || (d.study[el.dataset.s] = {}); X[el.dataset.k] = el.dataset.k === 'min' ? num(el.value) : el.value; saveDay(S.cur); },
   stdy(el) { const st = S.set.study[el.dataset.i]; st[el.dataset.k] = el.dataset.k === 'time' ? el.value : +el.value; saveSet(); },
   svn(el) { S.set[el.dataset.k] = +el.value; saveSet(); },
+  rest(el) { S.set.rest = S.set.rest || {}; S.set.rest[el.dataset.k] = +el.value; saveSet(); },
   sv2(el) { S.set[el.dataset.k] = el.checked; saveSet(); },
   rem(el) { S.set.rem[el.dataset.k] = el.checked; saveSet(); },
   supp(el) { const p = S.set.supps[el.dataset.i]; p[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value; saveSet(); }
