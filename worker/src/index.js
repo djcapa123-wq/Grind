@@ -1,5 +1,7 @@
 // Grind API + reminder engine (Cloudflare Worker, free plan).
-// Storage: D1 table of JSON docs. Cron: every 5 min checks reminders and the food inbox.
+// Multi-user: each person is a row in `users`; their safe code (GRIND-XXXX-XXXX) is their key, stored only as a hash.
+// Storage: D1 table `udocs` of JSON docs per user. The original single-user `docs` table is left untouched as a backup.
+// Cron: every 5 min checks every user's reminders and the food inboxes.
 // Rest timer: a Durable Object alarm fires the "rest's over" push at the exact second.
 import { DurableObject } from 'cloudflare:workers';
 import { reminders, remTitle, fillSettings, clone, addD, hm, MEALTAGS, BASEFOODS } from '../../web/plan.js';
@@ -15,13 +17,26 @@ async function ensureSchema(env) {
   if (schemaReady) return;
   await env.DB.batch([
     env.DB.prepare('CREATE TABLE IF NOT EXISTS docs (path TEXT PRIMARY KEY, data TEXT, updated INTEGER NOT NULL)'),
-    env.DB.prepare('CREATE INDEX IF NOT EXISTS docs_updated ON docs(updated)'),
-    env.DB.prepare('CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)')
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)'),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE, owner INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL)'),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS udocs (uid TEXT NOT NULL, path TEXT NOT NULL, data TEXT, updated INTEGER NOT NULL, PRIMARY KEY (uid, path))'),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS udocs_updated ON udocs(uid, updated)')
   ]);
+  await migrateOwner(env);
   schemaReady = true;
 }
-async function getDoc(env, path) { const r = await env.DB.prepare('SELECT data, updated FROM docs WHERE path = ?').bind(path).first(); return r && r.data != null ? { data: JSON.parse(r.data), updated: r.updated } : null; }
-async function putDoc(env, path, data) { const now = Date.now(); await env.DB.prepare('INSERT INTO docs (path, data, updated) VALUES (?, ?, ?) ON CONFLICT(path) DO UPDATE SET data = excluded.data, updated = excluded.updated').bind(path, data == null ? null : JSON.stringify(data), now).run(); return now; }
+// One time: the existing single-user data becomes the owner's account. The old table is kept as-is as a backup.
+async function migrateOwner(env) {
+  if (await env.DB.prepare('SELECT id FROM users WHERE owner = 1').first()) return;
+  const id = 'u' + rid(10);
+  await env.DB.batch([ // one transaction: all of it or none of it
+    env.DB.prepare('INSERT INTO users (id, code_hash, owner, created) VALUES (?, ?, 1, ?)').bind(id, 'unclaimed:' + rid(24), Date.now()),
+    env.DB.prepare('INSERT OR IGNORE INTO udocs (uid, path, data, updated) SELECT ?, path, data, updated FROM docs').bind(id),
+    env.DB.prepare("INSERT OR IGNORE INTO meta (k, v) SELECT ?, v FROM meta WHERE k = 'subs'").bind('subs:' + id)
+  ]);
+}
+async function getDoc(env, uid, path) { const r = await env.DB.prepare('SELECT data, updated FROM udocs WHERE uid = ? AND path = ?').bind(uid, path).first(); return r && r.data != null ? { data: JSON.parse(r.data), updated: r.updated } : null; }
+async function putDoc(env, uid, path, data) { const now = Date.now(); await env.DB.prepare('INSERT INTO udocs (uid, path, data, updated) VALUES (?, ?, ?, ?) ON CONFLICT(uid, path) DO UPDATE SET data = excluded.data, updated = excluded.updated').bind(uid, path, data == null ? null : JSON.stringify(data), now).run(); return now; }
 async function getMeta(env, k) { const r = await env.DB.prepare('SELECT v FROM meta WHERE k = ?').bind(k).first(); return r ? r.v : null; }
 async function setMeta(env, k, v) { await env.DB.prepare('INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').bind(k, v).run(); }
 
@@ -40,12 +55,27 @@ export function mergeDay(server, client) {
   return out;
 }
 
-/* ---------- auth ---------- */
+/* ---------- auth: safe codes ---------- */
+const ABC = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+function rid(n, abc = 'abcdefghijkmnpqrstuvwxyz23456789') { const r = crypto.getRandomValues(new Uint8Array(n)); let s = ''; for (const x of r) s += abc[x % abc.length]; return s; }
+export const normCode = v => { const t = String(v || '').toUpperCase().replace(/[^0-9A-Z]/g, '').replace(/^GRIND/, ''); return t.length === 8 && [...t].every(c => ABC.includes(c)) ? 'GRIND-' + t.slice(0, 4) + '-' + t.slice(4) : ''; };
+const newCode = () => 'GRIND-' + rid(4, ABC) + '-' + rid(4, ABC);
 async function sha(s) { return new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(s))); }
-async function authed(req, env) {
-  const h = req.headers.get('authorization') || ''; const tok = h.startsWith('Bearer ') ? h.slice(7) : '';
-  if (!tok || !env.APP_PASSWORD) return false;
-  const [a, b] = await Promise.all([sha(tok), sha(env.APP_PASSWORD)]); let d = 0; for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i]; return d === 0;
+const hex = b => [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+const codeHash = async c => hex(await sha('grind:' + c));
+async function same(a, b) { const [x, y] = await Promise.all([sha(a), sha(b)]); let d = 0; for (let i = 0; i < x.length; i++) d |= x[i] ^ y[i]; return d === 0; }
+// Returns { id, owner, legacy } for a valid safe code (or the owner's original app password), else null.
+async function who(req, env) {
+  const h = req.headers.get('authorization') || ''; const tok = h.startsWith('Bearer ') ? h.slice(7).trim() : ''; if (!tok) return null;
+  const code = normCode(tok);
+  if (code) { const u = await env.DB.prepare('SELECT id, owner FROM users WHERE code_hash = ?').bind(await codeHash(code)).first(); if (u) return { id: u.id, owner: !!u.owner, legacy: false }; }
+  if (env.APP_PASSWORD && await same(tok, env.APP_PASSWORD)) { const u = await env.DB.prepare('SELECT id FROM users WHERE owner = 1').first(); if (u) return { id: u.id, owner: true, legacy: true }; }
+  return null;
+}
+// Slow down code guessing: 30 wrong tries per address per hour.
+async function tooManyFails(req, env, add) {
+  const ip = req.headers.get('cf-connecting-ip') || 'x'; const k = 'fail:' + ip + ':' + new Date().toISOString().slice(0, 13);
+  const n = +(await getMeta(env, k) || 0); if (add) await setMeta(env, k, String(n + 1)); return n >= 30;
 }
 
 /* ---------- web push (RFC 8291 + VAPID RFC 8292) ---------- */
@@ -85,9 +115,9 @@ export async function vapidHeader(endpoint, v, subject) {
   const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, enc.encode(h + '.' + c));
   return `vapid t=${h}.${c}.${b64u.enc(sig)}, k=${v.pub}`;
 }
-async function subs(env) { return JSON.parse((await getMeta(env, 'subs')) || '[]'); }
-async function pushAll(env, msg, ttl = 3600) {
-  const list = await subs(env); if (!list.length) return [];
+async function subs(env, uid) { return JSON.parse((await getMeta(env, 'subs:' + uid)) || '[]'); }
+async function pushAll(env, uid, msg, ttl = 3600, list) {
+  list = list || await subs(env, uid); if (!list.length) return [];
   const v = await vapidKeys(env); const subject = env.APP_URL || 'mailto:grind-app@users.noreply.github.com';
   const keep = [], results = [];
   for (const s of list) {
@@ -96,7 +126,7 @@ async function pushAll(env, msg, ttl = 3600) {
       results.push(r.status); if (r.status !== 404 && r.status !== 410) keep.push(s);
     } catch (e) { results.push('error'); keep.push(s); }
   }
-  if (keep.length !== list.length) await setMeta(env, 'subs', JSON.stringify(keep));
+  if (keep.length !== list.length) await setMeta(env, 'subs:' + uid, JSON.stringify(keep));
   return results;
 }
 
@@ -108,10 +138,10 @@ export class RestTimer extends DurableObject {
     const t = await this.ctx.storage.get('t'); await this.ctx.storage.delete('t');
     if (!t || Date.now() - t.end > 60000) return; // a stale alarm is useless; skip it
     await ensureSchema(this.env);
-    await pushAll(this.env, { title: "Rest's over.", body: t.ex ? `Next set of ${t.ex}. Get up.` : 'Next set. Get up.', tag: 'rest', kind: 'rest', url: './' }, 60);
+    await pushAll(this.env, t.uid, { title: "Rest's over.", body: t.ex ? `Next set of ${t.ex}. Get up.` : 'Next set. Get up.', tag: 'rest', kind: 'rest', url: './' }, 60);
   }
 }
-const restTimer = env => env.REST.get(env.REST.idFromName('rest'));
+const restTimer = (env, uid) => env.REST.get(env.REST.idFromName('rest:' + uid));
 
 /* ---------- Gemini ---------- */
 async function gemini(env, { prompt, image, json: asJson, model }) {
@@ -132,19 +162,24 @@ async function gemini(env, { prompt, image, json: asJson, model }) {
 const parseJson = t => { try { return JSON.parse(t); } catch (e) { const m = t.match(/[\[{][\s\S]*[\]}]/); return m ? JSON.parse(m[0]) : null; } };
 
 /* ---------- inbox: AI logs photos/notes into the day ---------- */
-async function library(env) {
-  const r = await env.DB.prepare("SELECT data FROM docs WHERE path LIKE 'foods/%' AND data IS NOT NULL").all();
+async function library(env, uid) {
+  const r = await env.DB.prepare("SELECT data FROM udocs WHERE uid = ? AND path LIKE 'foods/%' AND data IS NOT NULL").bind(uid).all();
   const m = {}; for (const f of BASEFOODS) m[f.id] = f; for (const row of r.results) { const f = JSON.parse(row.data); m[f.id] = f; }
   return Object.values(m).map(f => `${f.name} | per ${f.base} ${f.unit}: ${f.kcal} kcal, P ${f.p}, C ${f.c}, F ${f.f}`).join('\n');
 }
-async function processInbox(env, onlyId) {
-  const q = onlyId ? env.DB.prepare('SELECT path, data FROM docs WHERE path = ? AND data IS NOT NULL').bind('inbox/' + onlyId)
-    : env.DB.prepare("SELECT path, data FROM docs WHERE path LIKE 'inbox/%' AND data IS NOT NULL ORDER BY updated LIMIT 3");
+// onlyUid + onlyId: log one item now. Otherwise (cron): the 3 oldest pending items across everyone whose auto-log is on.
+async function processInbox(env, onlyUid, onlyId) {
+  const q = onlyId ? env.DB.prepare('SELECT uid, path, data FROM udocs WHERE uid = ? AND path = ? AND data IS NOT NULL').bind(onlyUid, 'inbox/' + onlyId)
+    : env.DB.prepare(`SELECT uid, path, data FROM udocs WHERE path LIKE 'inbox/%' AND data IS NOT NULL AND data LIKE '%"status":"pending"%' ORDER BY updated LIMIT 12`);
   const rows = (await q.all()).results; let done = 0;
   if (!rows.length) return 0;
-  const setDoc = await getDoc(env, 'settings/main'); const set = fillSettings(setDoc?.data); const lib = await library(env);
+  const ctx = {}; let tries = 0;
   for (const row of rows) {
-    const it = JSON.parse(row.data); if (it.status !== 'pending') continue;
+    if (!onlyId && tries >= 3) break;
+    const uid = row.uid;
+    if (!ctx[uid]) { const sd = await getDoc(env, uid, 'settings/main'); ctx[uid] = { set: fillSettings(sd?.data), lib: await library(env, uid) }; }
+    const { set, lib } = ctx[uid]; if (!onlyId && !set.autoInbox) continue;
+    const it = JSON.parse(row.data); if (it.status !== 'pending') continue; tries++;
     const prompt = `You log food for a fitness app. From the ${it.photo ? 'photo and ' : ''}note below, list what was eaten with realistic portion estimates.
 Note: """${it.note || '(none)'}""" Meal: ${it.meal || 'other'}.
 Prefer these saved foods' numbers when they match:
@@ -153,12 +188,12 @@ Reply with ONLY JSON: {"ok": boolean, "reason": string, "foods": [{"name": strin
 Numbers are totals for the amount eaten. Set ok=false with a short reason (under 15 words, e.g. "Can't tell what the sauce is, add a note") if you genuinely can't identify the food or the photo isn't food. Never invent foods that aren't there.`;
     try {
       const r = parseJson(await gemini(env, { prompt, image: it.photo, json: true, model: set.model }));
-      if (!r || !r.ok || !Array.isArray(r.foods) || !r.foods.length) { it.status = 'error'; it.err = (r && r.reason) || "Couldn't read it."; await putDoc(env, row.path, it); continue; }
-      const dpath = 'days/' + (it.date || new Date().toISOString().slice(0, 10)); const cur = await getDoc(env, dpath); const day = cur ? cur.data : { date: it.date };
+      if (!r || !r.ok || !Array.isArray(r.foods) || !r.foods.length) { it.status = 'error'; it.err = (r && r.reason) || "Couldn't read it."; await putDoc(env, uid, row.path, it); continue; }
+      const dpath = 'days/' + (it.date || new Date().toISOString().slice(0, 10)); const cur = await getDoc(env, uid, dpath); const day = cur ? cur.data : { date: it.date };
       const meal = MEALTAGS.some(m => m[0] === it.meal) ? it.meal : 'other'; let n = 0;
       for (const f of r.foods) { const kcal = Number(f.kcal); if (!f.name || !isFinite(kcal)) continue; const amt = Number(f.amt) || 1; (day.food = day.food || []).push({ id: 'ai' + Math.random().toString(36).slice(2, 9) + (n++), t: it.t || Date.now(), meal, name: String(f.name).slice(0, 80), amt, unit: String(f.unit || 'serving').slice(0, 12), base: amt, per: { kcal, p: num(f.p), c: num(f.c), f: num(f.f), fib: num(f.fib) }, src: it.photo ? 'AI from photo' : 'AI from note' }); }
-      await putDoc(env, dpath, day); await putDoc(env, row.path, null); done++;
-    } catch (e) { if (e.status === 429) break; it.status = 'error'; it.err = e.status === 404 ? 'AI model not found. Check the model name in Settings.' : e.status === 503 ? 'No Gemini key on the server yet.' : 'AI hiccup. Hit Retry.'; await putDoc(env, row.path, it); }
+      await putDoc(env, uid, dpath, day); await putDoc(env, uid, row.path, null); done++;
+    } catch (e) { if (e.status === 429) break; it.status = 'error'; it.err = e.status === 404 ? 'AI model not found. Check the model name in Settings.' : e.status === 503 ? 'No Gemini key on the server yet.' : 'AI hiccup. Hit Retry.'; await putDoc(env, uid, row.path, it); }
   }
   return done;
 }
@@ -177,17 +212,29 @@ export async function dueReminders(ctx, date, nowMin, fired, window = 12) {
   }
   return out;
 }
+// Few queries per run no matter how many people: all settings at once, all needed days at once, all fired flags at once.
 async function runCron(env) {
   await ensureSchema(env);
-  const setDoc = await getDoc(env, 'settings/main'); const set = fillSettings(setDoc?.data);
-  const now = localNow(set.tz || 'America/New_York');
-  const days = {}; for (const d of [now.date, addD(now.date, 1)]) { const x = await getDoc(env, 'days/' + d); if (x) days[d] = x.data; }
-  const firedKey = 'fired:' + now.date; const fired = JSON.parse((await getMeta(env, firedKey)) || '{}'); const before = JSON.stringify(fired);
-  const msgs = await dueReminders({ set, days }, now.date, now.min, fired);
-  if (JSON.stringify(fired) !== before) await setMeta(env, firedKey, JSON.stringify(fired));
-  for (const m of msgs) await pushAll(env, { ...m, url: './' });
-  if (set.autoInbox) { try { await processInbox(env); } catch (e) { } }
-  if (now.min < 10) await env.DB.prepare("DELETE FROM meta WHERE k LIKE 'fired:%' AND k < ?").bind('fired:' + addD(now.date, -3)).run();
+  const users = (await env.DB.prepare("SELECT u.id, u.owner, d.data FROM users u LEFT JOIN udocs d ON d.uid = u.id AND d.path = 'settings/main'").all()).results;
+  // Someone still answering the setup questions has no plan yet, so nothing to remind them about.
+  const ppl = users.filter(u => u.owner || (u.data && JSON.parse(u.data).setupDone)).map(u => { const set = fillSettings(u.data ? JSON.parse(u.data) : null); return { id: u.id, set, now: localNow(set.tz || 'America/New_York') }; });
+  if (!ppl.length) return;
+  const dates = [...new Set(ppl.flatMap(p => [p.now.date, addD(p.now.date, 1)]))];
+  const dayRows = (await env.DB.prepare(`SELECT uid, path, data FROM udocs WHERE data IS NOT NULL AND path IN (${dates.map(() => '?').join(',')})`).bind(...dates.map(d => 'days/' + d)).all()).results;
+  const fdates = [...new Set(ppl.map(p => p.now.date))];
+  const firedRows = (await env.DB.prepare(`SELECT k, v FROM meta WHERE ${fdates.map(() => 'k LIKE ?').join(' OR ')}`).bind(...fdates.map(d => 'fired:' + d + ':%')).all()).results;
+  const subRows = (await env.DB.prepare("SELECT k, v FROM meta WHERE k LIKE 'subs:%'").all()).results;
+  const firedM = Object.fromEntries(firedRows.map(r => [r.k, JSON.parse(r.v)])), subsM = Object.fromEntries(subRows.map(r => [r.k.slice(5), JSON.parse(r.v)]));
+  for (const p of ppl) {
+    const list = subsM[p.id] || []; if (!list.length) continue;
+    const days = {}; for (const r of dayRows) if (r.uid === p.id) days[r.path.slice(5)] = JSON.parse(r.data);
+    const fk = 'fired:' + p.now.date + ':' + p.id; const fired = firedM[fk] || {}; const before = JSON.stringify(fired);
+    let msgs = []; try { msgs = await dueReminders({ set: p.set, days }, p.now.date, p.now.min, fired); } catch (e) { }
+    if (JSON.stringify(fired) !== before) await setMeta(env, fk, JSON.stringify(fired));
+    for (const m of msgs) await pushAll(env, p.id, { ...m, url: './' }, 3600, list);
+  }
+  try { await processInbox(env); } catch (e) { }
+  const m = ppl[0].now; if (m.min < 10) await env.DB.prepare("DELETE FROM meta WHERE (k LIKE 'fired:%' AND k < ?) OR (k LIKE 'fail:%' AND k < ?)").bind('fired:' + addD(m.date, -3), 'fail:~').run().catch(() => { });
 }
 
 /* ---------- HTTP ---------- */
@@ -195,46 +242,80 @@ async function handle(req, env) {
   const url = new URL(req.url); const p = url.pathname;
   if (req.method === 'OPTIONS') return new Response(null, { headers: CORS });
   if (p === '/' || p === '/api/ping') return json({ ok: true, app: 'grind' });
-  if (!(await authed(req, env))) return json({ error: 'Wrong password' }, 401);
   await ensureSchema(env);
+  // New account: needs the invite code. Returns the person's safe code; that's the only time it's shown by the server.
+  if (p === '/api/signup' && req.method === 'POST') {
+    if (await tooManyFails(req, env, false)) return json({ error: 'Too many tries. Wait an hour.' }, 429);
+    const b = await req.json().catch(() => ({})); const inv = (await getMeta(env, 'invite')) || '';
+    if (!inv) return json({ error: "Sign-ups are closed right now. Ask whoever sent you the link." }, 403);
+    if (String(b.invite || '').trim().toUpperCase() !== inv.toUpperCase()) { await tooManyFails(req, env, true); return json({ error: "That invite code isn't right." }, 403); }
+    const code = newCode(), id = 'u' + rid(10);
+    await env.DB.prepare('INSERT INTO users (id, code_hash, owner, created) VALUES (?, ?, 0, ?)').bind(id, await codeHash(code), Date.now()).run();
+    return json({ code });
+  }
+  const me = await who(req, env);
+  if (!me) { const blocked = await tooManyFails(req, env, !!req.headers.get('authorization')); return json({ error: blocked ? 'Too many tries. Wait an hour.' : 'Wrong code' }, blocked ? 429 : 401); }
+  const uid = me.id;
+  if (p === '/api/me') return json({ owner: me.owner, legacy: me.legacy, invite: me.owner ? (await getMeta(env, 'invite')) || '' : undefined });
+  // The owner signing in with the old app password gets a fresh safe code (any older one stops working).
+  if (p === '/api/claim' && req.method === 'POST') {
+    if (!me.legacy) return json({ error: 'Only for the app password' }, 400);
+    const cur = await env.DB.prepare('SELECT code_hash FROM users WHERE id = ?').bind(uid).first(); const saved = await getMeta(env, 'ownercode');
+    if (saved && cur && cur.code_hash === await codeHash(saved)) return json({ code: saved });
+    const code = newCode(); await env.DB.batch([env.DB.prepare('UPDATE users SET code_hash = ? WHERE id = ?').bind(await codeHash(code), uid), env.DB.prepare("INSERT INTO meta (k, v) VALUES ('ownercode', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(code)]);
+    return json({ code });
+  }
+  if (p === '/api/invite' && req.method === 'PUT') {
+    if (!me.owner) return json({ error: 'Owner only' }, 403);
+    const b = await req.json().catch(() => ({})); const v = String(b.invite || '').trim().replace(/\s+/g, '').slice(0, 24);
+    if (v && v.length < 4) return json({ error: 'At least 4 characters' }, 400);
+    await setMeta(env, 'invite', v); return json({ invite: v });
+  }
   if (p === '/api/state' && req.method === 'GET') {
     const since = new Date(Date.now() - 150 * 864e5).toISOString().slice(0, 10);
-    const r = await env.DB.prepare("SELECT path, data, updated FROM docs WHERE data IS NOT NULL AND (path NOT LIKE 'days/%' OR path >= ?)").bind('days/' + since).all();
+    const r = await env.DB.prepare("SELECT path, data, updated FROM udocs WHERE uid = ? AND data IS NOT NULL AND (path NOT LIKE 'days/%' OR path >= ?)").bind(uid, 'days/' + since).all();
     return json({ now: Date.now(), docs: r.results.map(x => ({ path: x.path, data: JSON.parse(x.data), updated: x.updated })) });
   }
   if (p === '/api/changes' && req.method === 'GET') {
     const since = Number(url.searchParams.get('since')) || 0;
-    const r = await env.DB.prepare('SELECT path, data, updated FROM docs WHERE updated > ? ORDER BY updated LIMIT 500').bind(since).all();
+    const r = await env.DB.prepare('SELECT path, data, updated FROM udocs WHERE uid = ? AND updated > ? ORDER BY updated LIMIT 500').bind(uid, since).all();
     return json({ now: Date.now(), docs: r.results.map(x => ({ path: x.path, data: x.data == null ? null : JSON.parse(x.data), updated: x.updated })) });
   }
   if (p.startsWith('/api/doc/')) {
     const path = decodeURIComponent(p.slice(9)); if (!PATH_RE.test(path)) return json({ error: 'Bad path' }, 400);
-    if (req.method === 'DELETE') { const updated = await putDoc(env, path, null); return json({ updated }); }
+    if (req.method === 'DELETE') { const updated = await putDoc(env, uid, path, null); return json({ updated }); }
     if (req.method === 'PUT') {
       const body = await req.text(); if (body.length > 1_500_000) return json({ error: 'Too big' }, 413);
       let { data } = JSON.parse(body); if (!data || typeof data !== 'object') return json({ error: 'Bad body' }, 400);
-      if (path.startsWith('days/')) { const cur = await getDoc(env, path); data = mergeDay(cur && cur.data, data); }
-      const updated = await putDoc(env, path, data); return json({ updated, data });
+      if (path.startsWith('days/')) { const cur = await getDoc(env, uid, path); data = mergeDay(cur && cur.data, data); }
+      const updated = await putDoc(env, uid, path, data); return json({ updated, data });
     }
   }
   if (p === '/api/ai' && req.method === 'POST') {
     const b = await req.json().catch(() => ({}));
     try { return json({ text: await gemini(env, b) }); } catch (e) { return json({ error: e.message }, e.status || 502); }
   }
-  if (p === '/api/inbox/run' && req.method === 'POST') { const b = await req.json().catch(() => ({})); return json({ done: await processInbox(env, b.id) }); }
+  if (p === '/api/inbox/run' && req.method === 'POST') { const b = await req.json().catch(() => ({})); return json({ done: await processInbox(env, uid, b.id) }); }
   if (p === '/api/vapid') return json({ publicKey: (await vapidKeys(env)).pub });
   if (p === '/api/subscribe' && req.method === 'POST') {
     const { sub } = await req.json(); if (!sub || !sub.endpoint || !sub.keys) return json({ error: 'Bad subscription' }, 400);
-    const list = (await subs(env)).filter(s => s.endpoint !== sub.endpoint); list.push({ endpoint: sub.endpoint, keys: sub.keys, at: Date.now() });
-    await setMeta(env, 'subs', JSON.stringify(list.slice(-5))); return json({ ok: true, devices: list.length });
+    // A phone belongs to whoever's signed in on it now: take it off anyone else's list.
+    const others = (await env.DB.prepare("SELECT k, v FROM meta WHERE k LIKE 'subs:%' AND k != ? AND v LIKE ?").bind('subs:' + uid, '%' + sub.endpoint.slice(-40) + '%').all()).results;
+    for (const o of others) await setMeta(env, o.k, JSON.stringify(JSON.parse(o.v).filter(s => s.endpoint !== sub.endpoint)));
+    const list = (await subs(env, uid)).filter(s => s.endpoint !== sub.endpoint); list.push({ endpoint: sub.endpoint, keys: sub.keys, at: Date.now() });
+    await setMeta(env, 'subs:' + uid, JSON.stringify(list.slice(-5))); return json({ ok: true, devices: list.length });
+  }
+  if (p === '/api/unsubscribe' && req.method === 'POST') {
+    const b = await req.json().catch(() => ({})); const list = (await subs(env, uid)).filter(s => s.endpoint !== b.endpoint);
+    await setMeta(env, 'subs:' + uid, JSON.stringify(list)); await restTimer(env, uid).stop(); return json({ ok: true });
   }
   if (p === '/api/timer' && req.method === 'POST') {
     const b = await req.json().catch(() => ({})); const ms = Number(b.ms);
     if (!(ms > 0 && ms <= 30 * 60000)) return json({ error: 'Bad time' }, 400);
-    await restTimer(env).start({ end: Date.now() + ms, ex: String(b.ex || '').slice(0, 60) }); return json({ ok: true });
+    await restTimer(env, uid).start({ uid, end: Date.now() + ms, ex: String(b.ex || '').slice(0, 60) }); return json({ ok: true });
   }
-  if (p === '/api/timer' && req.method === 'DELETE') { await restTimer(env).stop(); return json({ ok: true }); }
-  if (p === '/api/test-push'&& req.method === 'POST') return json({ results: await pushAll(env, { title: 'Grind is live.', body: "Notifications work. Now there's no excuse.", tag: 'test', url: './' }) });
+  if (p === '/api/timer' && req.method === 'DELETE') { await restTimer(env, uid).stop(); return json({ ok: true }); }
+  if (p === '/api/test-push' && req.method === 'POST') return json({ results: await pushAll(env, uid, { title: 'Grind is live.', body: "Notifications work. Now there's no excuse.", tag: 'test', url: './' }) });
   return json({ error: 'Not found' }, 404);
 }
 

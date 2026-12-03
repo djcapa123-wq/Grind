@@ -67,7 +67,7 @@ export const FE_TOPICS = ['Mathematics & statistics', 'Ethics & professional pra
 export const STUDY_ROAST = ["The FE doesn't care how tired you are.", "Every session you skip is a question you'll guess on.", "Thirty minutes of studying beats thirty minutes of scrolling. Barely a contest.", "You booked the exam. Now act like it.", "Future PE you is begging present you to open the reference handbook.", "Septic designs don't stamp themselves. Go study."];
 
 export const ROAST = {
-  mean: ["Your excuses have never once added a plate to the bar.", "Shoes on. The couch has had enough of you today.", "Nobody's coming to drag you there. Get up.", "The bar doesn't care that you're tired. Neither do I.", "Skip today and you're just paying Crunch to feel bad about yourself.", "Big talk all week. Let's see it under a barbell.", "Couch 1, you 0. Fix the score.", "You said you wanted this. Prove you weren't lying.", "Thirty minutes. Stop scrolling and go be less soft.", "If you skip, at least have the decency to delete the app."],
+  mean: ["Your excuses have never once added a plate to the bar.", "Shoes on. The couch has had enough of you today.", "Nobody's coming to drag you there. Get up.", "The bar doesn't care that you're tired. Neither do I.", "Skip today and you're just paying the gym to feel bad about yourself.", "Big talk all week. Let's see it under a barbell.", "Couch 1, you 0. Fix the score.", "You said you wanted this. Prove you weren't lying.", "Thirty minutes. Stop scrolling and go be less soft.", "If you skip, at least have the decency to delete the app."],
   brutal: ["Every rep you skip today, someone who wants it less is doing.", "You're not tired, you're comfortable. Different problem. Go.", "Last week's you set the bar. Today's you is about to limbo under it.", "Mediocre is a choice. You're one skipped session from choosing it.", "Your future self is watching this and he's embarrassed.", "Half effort is just a long way of saying 'didn't go.'", "Nobody remembers the guy who almost went to the gym.", "You don't need motivation. You need to stop negotiating with yourself.", "The weights are the only thing in your life that won't lie to you. Go get the truth.", "Skip it and enjoy explaining to the scale why nothing changed."]
 };
 
@@ -90,12 +90,15 @@ export const OVERRIDE = {
   '2026-12-04': { title: 'Upper B', ses: [{ id: 'am', kind: 'cardio', plan: 'walk', time: '06:30' }, { id: 'pm', kind: 'lift', time: '17:00' }], ex: [
     ['Incline machine or Smith press', 4, 8, 12, { c: 1 }], ['Neutral-grip lat pulldown', 3, 8, 12, { c: 1 }], ['Flat DB press', 3, 10, 12, { c: 1 }], ['Seated cable row', 3, 10, 12, { c: 1 }], ['DB lateral raise', 3, 12, 20], ['Cable rear-delt fly', 2, 12, 20], ['Overhead cable triceps extension', 2, 10, 15], ['Hammer curl', 2, 10, 15]] }
 };
+// What someone chose to track. The owner's original account has no list, which means everything.
+export const tracks = (ctx, k) => !ctx.set.track || ctx.set.track.includes(k);
 export function fillSettings(s) {
   s = s || {};
   for (const k in DEF) if (s[k] == null) s[k] = clone(DEF[k]);
   for (const k in DEF.tg) if (s.tg[k] == null) s.tg[k] = DEF.tg[k];
   for (const k in DEF.rem) if (s.rem[k] == null) s.rem[k] = DEF.rem[k];
   for (const k in DEF.rest) if (s.rest[k] == null) s.rest[k] = DEF.rest[k];
+  if (!Array.isArray(s.habits)) s.habits = [];
   return s;
 }
 
@@ -106,9 +109,11 @@ export function cardioPlan(k, wi) {
   if (k === 'easy') return { name: 'Easy cardio', equip: 'Bike or incline walk', rounds: 0, min: v, desc: `${v} min, easy enough to hold a conversation. It's a flush after legs, not a second workout.` };
   return { name: 'Incline walk', equip: 'Treadmill', rounds: 0, min: v, desc: `${v} min at 3.0–3.5 mph, 8–12% incline. Steady, no hand-holding the rails.` };
 }
+const REST = { title: 'Rest day', ses: [], ex: [] };
+// Each person's own program lives in settings.prog (same shape as DAYS). The owner's original account uses DAYS + OVERRIDE.
 export function planFor(ctx, d) {
-  const dow = pd(d).getDay(); const P = OVERRIDE[d] || DAYS[dow]; const wi = weekInfo(ctx, d);
-  const ses = P.ses.map(s => { const t = (dow === 6 && s.kind === 'lift' && !OVERRIDE[d]) ? ctx.set.satTime : s.time; return s.kind === 'cardio' ? { ...s, time: t, ...cardioPlan(s.plan, wi) } : { ...s, time: t, name: P.title }; });
+  const dow = pd(d).getDay(); const prog = ctx.set.prog; const P = prog ? (prog[dow] || REST) : (OVERRIDE[d] || DAYS[dow]); const wi = weekInfo(ctx, d);
+  const ses = P.ses.map(s => { const t = (!prog && dow === 6 && s.kind === 'lift' && !OVERRIDE[d]) ? ctx.set.satTime : s.time; return s.kind === 'cardio' ? { ...s, time: t, ...(s.plan ? cardioPlan(s.plan, wi) : { name: s.name || 'Cardio', equip: s.equip || 'Your choice', rounds: 0, min: +s.min || 30, desc: s.desc || `${+s.min || 30} min at a pace where you can talk but not sing.` }) } : { ...s, time: t, name: P.title }; });
   (ctx.set.study || []).forEach((st, i) => { if (+st.d === dow && st.time) ses.push({ id: 'st' + i, kind: 'study', time: st.time, min: +st.min || 45, name: 'FE study' }); });
   ses.sort((a, b) => hm(a.time) - hm(b.time));
   return { dow, title: P.title, ex: P.ex, wi, ses };
@@ -132,7 +137,7 @@ export function waterTarget(ctx, d, min) {
   return pts[pts.length - 1][1];
 }
 export const remTitle = r => typeof r.title === 'function' ? r.title() : r.title;
-export function wakeFor(ctx, d) { const P = planFor(ctx, d); const am = P.ses.filter(s => s.kind !== 'study' && hm(s.time) < 720).map(s => hm(s.time)); if (am.length) return mhm(Math.min(...am) - 45); return P.dow === 0 ? '08:00' : P.dow === 6 ? '07:30' : '06:30'; }
+export function wakeFor(ctx, d) { const P = planFor(ctx, d); const am = P.ses.filter(s => s.kind !== 'study' && hm(s.time) < 720).map(s => hm(s.time)); if (am.length) return mhm(Math.min(...am) - 45); const we = P.dow === 0 || P.dow === 6; if (ctx.set.wake) return (we && ctx.set.wakeE) || ctx.set.wake; return P.dow === 0 ? '08:00' : P.dow === 6 ? '07:30' : '06:30'; }
 export function roastLine(ctx, d, sid) { const L = ROAST[ctx.set.roast] || ROAST.mean; let h = 0; for (const ch of d + sid) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return L[h % L.length]; }
 
 // Reminders for day d. Each has time, kind, title, body(), cond() — cond is checked when it's due.
@@ -142,21 +147,22 @@ export function reminders(ctx, d) {
   const add = (time, kind, title, body, cond) => out.push({ id: kind + time + (typeof title === 'function' ? '' : title), time, kind, title, body, cond });
   const first = P.ses.find(s => s.kind !== 'study');
   add(wk, 'wake', 'Wake up.', () => first ? `${first.name} at ${t12(first.time)}. Move.` : 'Up. Water first, then the day.', () => true);
-  add(mhm(hm(wk) + 15), 'weigh', 'Weigh in.', () => 'Bathroom, then the scale, before you eat or drink anything.', () => num(day().weight) == null);
+  const tk = k => tracks(ctx, k);
+  if (tk('weight')) add(mhm(hm(wk) + 15), 'weigh', 'Weigh in.', () => 'Bathroom, then the scale, before you eat or drink anything.', () => num(day().weight) == null);
   // Water: a check every `waterEvery` minutes from an hour after waking until the last milestone.
   // Behind pace -> it nags every slot (louder the further behind). On pace -> every other slot, a lighter nudge.
   const goal = T.water, every = Math.max(30, num(ctx.set.waterEvery) || 60), endM = hm(ctx.set.mil[ctx.set.mil.length - 1][0]);
   let k = 0;
-  for (let m = Math.ceil((hm(wk) + 60) / 15) * 15; m <= endM; m += every, k++) {
+  for (let m = Math.ceil((hm(wk) + 60) / 15) * 15; tk('water') && m <= endM; m += every, k++) {
     const t = mhm(m), nag = ctx.set.waterNag && k % 2 === 1;
     const gap = () => Math.max(0, waterTarget(ctx, d, m) - water(ctx, d));
     add(t, 'water', () => { const g = gap(); return g > 28 ? 'Dehydrated and proud of it?' : g > 12 ? "You're behind on water." : g > 4 ? 'Drink.' : 'Water check.'; },
       () => { const w = water(ctx, d), g = gap(); if (g > 4) { const sip = Math.min(32, Math.max(8, Math.ceil(g / 8) * 8)); return `It's ${t12(t)}. You're at ${f0(w)} oz, should be near ${f0(waterTarget(ctx, d, m))}. Drink ${sip} oz right now.`; } return `${f0(w)} of ${goal} oz. On pace. Keep sipping.`; },
       () => { const w = water(ctx, d); if (w >= goal) return false; return gap() > 4 || nag; });
   }
-  add('12:30', 'eat', 'Eat something.', () => 'Nothing logged yet today. Lunch. Now.', () => !(day().food || []).length);
-  if (P.ses.some(s => s.kind === 'lift' && hm(s.time) >= 900)) add('15:45', 'eat', 'Pre-workout meal.', () => 'Lifting at 5 on an empty tank is how you get weak sets. Eat.', () => !(day().food || []).some(e => e.meal === 'pre'));
-  add('19:30', 'protein', 'Protein check.', () => { const g = Math.round(T.p - totals(ctx, d).p); return `${g} g short. Cottage cheese, chicken, a shake. Pick one.`; }, () => totals(ctx, d).p < T.p - 35);
+  if (tk('food')) add('12:30', 'eat', 'Eat something.', () => 'Nothing logged yet today. Lunch. Now.', () => !(day().food || []).length);
+  if (tk('food') && P.ses.some(s => s.kind === 'lift' && hm(s.time) >= 900)) add('15:45', 'eat', 'Pre-workout meal.', () => 'Lifting at 5 on an empty tank is how you get weak sets. Eat.', () => !(day().food || []).some(e => e.meal === 'pre'));
+  if (tk('food')) add('19:30', 'protein', 'Protein check.', () => { const g = Math.round(T.p - totals(ctx, d).p); return `${g} g short. Cottage cheese, chicken, a shake. Pick one.`; }, () => totals(ctx, d).p < T.p - 35);
   for (const s of P.ses) {
     const open = () => !['done', 'skipped'].includes(sesStatus(ctx, d, s));
     if (s.kind === 'study') {
@@ -167,8 +173,8 @@ export function reminders(ctx, d) {
   }
   for (const sp of ctx.set.supps) if (sp.on) add(sp.time, 'supps', sp.name + '.', () => 'Take it and tap it off on Today.', () => !(day().supps || {})[sp.id]);
   const nxt = addD(d, 1); const bed = mhm(hm(wakeFor(ctx, nxt)) - 480); const nf = planFor(ctx, nxt).ses.find(s => s.kind !== 'study');
-  add(mhm(hm(bed) - 30), 'bed', 'Phone down.', () => `Lights out by ${t12(bed)} for 8 hours.${nf && hm(nf.time) < 720 ? ' ' + nf.name + ' at ' + t12(nf.time) + ' tomorrow.' : ''}`, () => true);
-  if (P.dow === 0) add('10:00', 'review', 'Sunday review.', () => 'Waist measurement, then hit "Write my review" in Progress.', () => !day().review);
+  if (tk('sleep')) add(mhm(hm(bed) - 30), 'bed', 'Phone down.', () => `Lights out by ${t12(bed)} for 8 hours.${nf && hm(nf.time) < 720 ? ' ' + nf.name + ' at ' + t12(nf.time) + ' tomorrow.' : ''}`, () => true);
+  if (P.dow === 0) add('10:00', 'review', 'Sunday review.', () => tk('weight') ? 'Waist measurement, then hit "Write my review" in Progress.' : 'Hit "Write my review" in Progress.', () => !day().review);
   return out.sort((a, b) => hm(a.time) - hm(b.time));
 }
 
@@ -176,12 +182,14 @@ export function reminders(ctx, d) {
 export function checklist(ctx, d) {
   const P = planFor(ctx, d), D = ctx.days[d] || {}, T = ctx.set.tg, t = totals(ctx, d), items = [];
   for (const s of P.ses) items.push({ k: s.id, label: s.kind === 'lift' ? s.name + ' lift' : s.name, done: sesStatus(ctx, d, s) === 'done' });
-  items.push({ k: 'water', label: `Water ${T.water} oz`, done: water(ctx, d) >= T.water });
-  items.push({ k: 'protein', label: `Protein ${T.p} g`, done: t.p >= T.p - 5 });
-  items.push({ k: 'kcal', label: 'Calories on target', done: t.n > 0 && t.kcal <= T.kcal + 100 && t.kcal >= T.kcal * 0.75 });
-  items.push({ k: 'weigh', label: 'Weigh-in', done: num(D.weight) != null });
-  items.push({ k: 'sleep', label: 'Sleep 7+ h', done: (sleepHrs(D.sleep) || 0) >= 7 });
-  items.push({ k: 'steps', label: `Steps ${f0(T.steps)}`, done: (num(D.steps) || 0) >= T.steps });
+  const tk = k => tracks(ctx, k);
+  if (tk('water')) items.push({ k: 'water', label: `Water ${T.water} oz`, done: water(ctx, d) >= T.water });
+  if (tk('food')) items.push({ k: 'protein', label: `Protein ${T.p} g`, done: t.p >= T.p - 5 });
+  if (tk('food')) items.push({ k: 'kcal', label: 'Calories on target', done: t.n > 0 && t.kcal <= T.kcal + 100 && t.kcal >= T.kcal * 0.75 });
+  if (tk('weight')) items.push({ k: 'weigh', label: 'Weigh-in', done: num(D.weight) != null });
+  if (tk('sleep')) items.push({ k: 'sleep', label: `Sleep ${Math.max(7, T.sleep - 0.5)}+ h`, done: (sleepHrs(D.sleep) || 0) >= Math.max(7, T.sleep - 0.5) });
+  if (tk('steps')) items.push({ k: 'steps', label: `Steps ${f0(T.steps)}`, done: (num(D.steps) || 0) >= T.steps });
+  if (tk('habit')) for (const hb of ctx.set.habits || []) if (hb.n && (hb.days || [0, 1, 2, 3, 4, 5, 6]).includes(pd(d).getDay())) items.push({ k: 'hb' + hb.id, label: hb.n, done: !!(D.habits || {})[hb.id] });
   for (const sp of ctx.set.supps) if (sp.on) items.push({ k: 'sp' + sp.id, label: sp.name, done: (D.supps || {})[sp.id] === 'taken' });
   return items;
 }

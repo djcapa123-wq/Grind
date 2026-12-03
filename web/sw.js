@@ -1,5 +1,5 @@
 const C = 'grind-v1';
-const SHELL = ['./', './index.html', './app.js', './plan.js', './config.js', './manifest.webmanifest', './icon-192.png'];
+const SHELL = ['./', './index.html', './app.js', './plan.js', './setup.js', './config.js', './manifest.webmanifest', './icon-192.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(C).then(c => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting())); });
 // New version: clear old caches, take over, and reload any open app window so it shows the update.
 self.addEventListener('activate', e => {

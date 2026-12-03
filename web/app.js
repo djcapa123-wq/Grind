@@ -1,4 +1,5 @@
 import * as P from './plan.js';
+import * as SUP from './setup.js';
 const { pad, ymd, pd, addD, hm, t12, num, f0, f1, DOW, fmtDate, clone, CTYPES, BASEFOODS, MEALS, MEALTAGS, NUT, ev, sleepHrs, FE_TOPICS } = P;
 
 /* ---------- helpers ---------- */
@@ -14,9 +15,23 @@ const standalone = () => matchMedia('(display-mode: standalone)').matches || nav
 const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 /* ---------- state ---------- */
-const S = { set: P.fillSettings({}), days: {}, foods: {}, inbox: {}, cur: today(), tab: LS.get('tab') || 'today', range: 7, ai: null, busy: false, dirtyRender: false, since: 0, online: true };
+const S = { set: P.fillSettings({}), days: {}, foods: {}, inbox: {}, cur: today(), tab: LS.get('tab') || 'today', range: 7, ai: null, busy: false, dirtyRender: false, since: 0, online: true, me: LS.get('me'), su: null, showCode: LS.get('showCode') || '' };
 const planFor = d => P.planFor(S, d), sesStatus = (d, s) => P.sesStatus(S, d, s), totals = d => P.totals(S, d), water = d => P.water(S, d), reminders = d => P.reminders(S, d), roastLine = (d, sid) => P.roastLine(S, d, sid);
 const settings = () => P.fillSettings(S.set);
+const tracks = k => P.tracks(S, k);
+const hasStudy = () => (S.set.study || []).length > 0 || !!S.set.feDate;
+// Codes look like GRIND-7K4P-2XQM; anything else in the token slot is the owner's original app password.
+const ABC = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+const normCode = v => { const t = String(v || '').toUpperCase().replace(/[^0-9A-Z]/g, '').replace(/^GRIND/, ''); return t.length === 8 && [...t].every(c => ABC.includes(c)) ? 'GRIND-' + t.slice(0, 4) + '-' + t.slice(4) : ''; };
+const myMeals = () => S.set.prog ? (S.set.meals || []) : MEALS;
+const needsSetup = () => !!(S.me && !S.me.owner && !S.set.setupDone);
+const GOALTXT = { lose: 'losing fat', muscle: 'building muscle', recomp: 'recomping (lose fat, build muscle)', strength: 'getting stronger', health: 'general health' };
+// Who the AI is talking to. The owner's original account has no profile, so it keeps the original description.
+function aboutMe() {
+  const pr = S.set.prof, T = S.set.tg; if (!pr) return `David (24, male, ~175 lb, cutting on ${T.kcal} kcal / ${T.p} g protein, lifts 6 days a week)`;
+  return `${pr.name} (${pr.age}, ${pr.sex === 'f' ? 'female' : 'male'}, ~${Math.round(pr.lb)} lb, goal: ${GOALTXT[pr.goal] || 'general fitness'}${tracks('food') ? `, eating ${T.kcal} kcal / ${T.p} g protein` : ''})`;
+}
+const gymTxt = () => { const e = S.set.prof ? S.set.prof.equip : 'crunch'; return e === 'db' ? 'with dumbbells only' : e === 'bw' ? 'with no equipment (bodyweight, bands, furniture)' : e === 'crunch' ? 'in a commercial gym (Crunch Fitness)' : 'in a commercial gym'; };
 function day(d) { return S.days[d] || (S.days[d] = { date: d }); }
 function lib() { const m = {}; for (const f of BASEFOODS) m[f.id] = f; for (const id in S.foods) m[id] = S.foods[id]; return m; }
 
@@ -43,7 +58,7 @@ async function flush() {
           const r = data == null ? await api('/api/doc/' + path, { method: 'DELETE' }) : await api('/api/doc/' + path, { method: 'PUT', body: JSON.stringify({ data }) });
           if (JSON.stringify(pend[path]) === sent) { delete pend[path]; if (r && r.data && path.startsWith('days/')) { const id = path.slice(5); if (JSON.stringify(r.data) !== JSON.stringify(S.days[id])) { S.days[id] = r.data; cache(); render(); } } }
           S.online = true;
-        } catch (e) { if (e.code === 'auth') { logout('Your password changed. Sign in again.'); return; } if (e.code === 'http' && e.status === 400) { delete pend[path]; continue; } failed = true; S.online = e.code !== 'offline' ? S.online : false; break; }
+        } catch (e) { if (e.code === 'auth') { logout("That safe code doesn't work anymore. Restore with your current one.", true); return; } if (e.code === 'http' && e.status === 400) { delete pend[path]; continue; } failed = true; S.online = e.code !== 'offline' ? S.online : false; break; }
       }
     }
   } finally { flushing = false; LS.set('pend', pend); status(); if (failed) retryT = setTimeout(flush, 15000); }
@@ -60,14 +75,20 @@ function apply(docs, full) {
   cache(); render();
 }
 async function loadAll() { const r = await api('/api/state'); apply(r.docs, true); S.since = r.now; S.online = true; status(); }
-async function pull() { if (!API.tok || document.hidden) return; try { const r = await api('/api/changes?since=' + (S.since || 0)); if (r.docs.length) apply(r.docs, false); S.since = r.now; S.online = true; } catch (e) { if (e.code === 'auth') logout('Sign in again.'); else S.online = false; } status(); }
+async function pull() { if (!API.tok || document.hidden) return; try { const r = await api('/api/changes?since=' + (S.since || 0)); if (r.docs.length) apply(r.docs, false); S.since = r.now; S.online = true; } catch (e) { if (e.code === 'auth') logout("That safe code doesn't work anymore.", true); else S.online = false; } status(); }
 function status() { const n = Object.keys(pend).length; const el = $('#sync'); if (!el) return; el.textContent = !API.tok ? 'Not signed in.' : !S.online ? `Offline. ${n ? n + ' change' + (n === 1 ? '' : 's') + ' waiting to sync.' : 'Showing saved data.'}` : n ? 'Saving…' : 'Synced.'; }
 function saveDay(d) { const o = day(d); o.u = Date.now(); cache(); queue('days/' + d, o); }
 function saveSet() { cache(); queue('settings/main', S.set); }
 function saveFood(f) { S.foods[f.id] = f; cache(); queue('foods/' + f.id, f); }
 function delFood(id) { delete S.foods[id]; cache(); queue('foods/' + id, null); }
 function markDel(d, id) { const o = day(d); o.del = [...(o.del || []), id].slice(-300); }
-function logout(msg) { API.tok = ''; LS.set('tok', ''); S.loginMsg = msg || ''; forceRender(); }
+// Signing out wipes this phone's copy (the server keeps everything; the safe code brings it back).
+async function logout(msg, keepPush) {
+  if (!keepPush && API.tok) { try { const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && await reg.pushManager.getSubscription(); if (sub) await api('/api/unsubscribe', { method: 'POST', body: JSON.stringify({ endpoint: sub.endpoint }) }); } catch (e) { } }
+  API.tok = ''; for (const k of ['tok', 'cache', 'pend', 'me', 'push', 'timer', 'sudraft', 'showCode']) LS.set(k, null); for (const k in pend) delete pend[k];
+  S.set = P.fillSettings({}); S.days = {}; S.foods = {}; S.inbox = {}; S.since = 0; S.me = null; S.su = null; S.showCode = ''; S.confirmOut = false; tEnd = 0;
+  S.loginMsg = msg || ''; forceRender();
+}
 
 /* ---------- AI (free Gemini via your worker) ---------- */
 async function ai(prompt, { json, image } = {}) {
@@ -96,7 +117,7 @@ async function testPush() { try { const r = await api('/api/test-push', { method
 /* ---------- in-app reminders (only when push is off) ---------- */
 function tick() {
   const d = today(); if (S.cur !== d && S.lastToday && S.lastToday !== d) { S.cur = d; render(); } S.lastToday = d;
-  if (pushOn() || !API.tok) return; const now = nowMin(); const fired = LS.get('fired.' + d) || {}; let ch = false;
+  if (pushOn() || !API.tok || needsSetup() || S.su) return; const now = nowMin(); const fired = LS.get('fired.' + d) || {}; let ch = false;
   for (const r of reminders(d)) { if (!S.set.rem[r.kind]) continue; const t = hm(r.time); if (now >= t && now < t + 40 && !fired[r.id]) { fired[r.id] = 1; ch = true; if (r.cond()) toast(P.remTitle(r), r.body(), r.kind); } }
   if (ch) LS.set('fired.' + d, fired);
 }
@@ -162,24 +183,41 @@ function entryFrom(f, amt, meal) { return { id: uid(), t: Date.now(), meal, name
 /* ---------- render ---------- */
 const ICON = { study: '<path d="M4 5.5C4 4.7 4.7 4 5.5 4H11v15H5.5A1.5 1.5 0 004 20.5zM20 5.5c0-.8-.7-1.5-1.5-1.5H13v15h5.5c.6 0 1.1.2 1.5.6zM4 20.5c0-.8.7-1.5 1.5-1.5H11v1H5.5zM13 19h5.5c.8 0 1.5.7 1.5 1.5V21h-7z"/>', today: '<path d="M4 12l8-7 8 7v8h-5v-5h-6v5H4z"/>', train: '<path d="M3 10h2v4H3zM19 10h2v4h-2zM6 7h3v10H6zM15 7h3v10h-3zM9 11h6v2H9z"/>', food: '<path d="M7 3v8a2 2 0 002 2v8h2v-8a2 2 0 002-2V3h-2v6h-1V3H9v6H8V3zM16 3c-1.5 0-2 2-2 5s1 4 2 4v9h2V3z"/>', prog: '<path d="M4 20V10h3v10zM10.5 20V4h3v16zM17 20v-7h3v7z"/>', set: '<path d="M12 8a4 4 0 100 8 4 4 0 000-8zm8.5 4l2-1.5-2-3.5-2.4.8a7 7 0 00-1.6-.9L16 4h-4l-.5 2.9a7 7 0 00-1.6.9L7.5 7 5.5 10.5l2 1.5-2 1.5 2 3.5 2.4-.8c.5.4 1 .7 1.6.9L12 20h4l.5-2.9c.6-.2 1.1-.5 1.6-.9l2.4.8 2-3.5z"/>' };
 const TABS = [['today', 'Today'], ['train', 'Train'], ['food', 'Food'], ['study', 'Study'], ['prog', 'Progress'], ['set', 'Settings']];
-function renderTabs() { const ni = Object.keys(S.inbox).length; $('#tabs').innerHTML = API.tok ? TABS.map(([k, l]) => `<button class="tab${S.tab === k ? ' on' : ''}" data-a="tab" data-v="${k}" aria-current="${S.tab === k ? 'page' : 'false'}"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${ICON[k]}</svg><span class="lb">${l}${k === 'food' && ni ? `<span class="badge">${ni}</span>` : ''}</span></button>`).join('') : ''; }
+const tabOn = k => k === 'train' ? (tracks('lift') || tracks('cardio')) : k === 'food' ? tracks('food') : k === 'study' ? hasStudy() : true;
+function renderTabs() { const ni = Object.keys(S.inbox).length; $('#tabs').innerHTML = API.tok && !S.su && !S.showCode && !needsSetup() ? TABS.filter(([k]) => tabOn(k)).map(([k, l]) => `<button class="tab${S.tab === k ? ' on' : ''}" data-a="tab" data-v="${k}" aria-current="${S.tab === k ? 'page' : 'false'}"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${ICON[k]}</svg><span class="lb">${l}${k === 'food' && ni ? `<span class="badge">${ni}</span>` : ''}</span></button>`).join('') : ''; }
 const inputFocused = () => { const a = document.activeElement; return !!(a && $('#main').contains(a) && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && a.type !== 'checkbox'); };
 function render() { if (S.ptr || inputFocused()) { S.dirtyRender = true; return; } forceRender(); }
 function forceRender() {
   S.dirtyRender = false; settings(); const d = S.cur; $('#dlbl').textContent = d === today() ? 'Today' : fmtDate(d); renderTabs(); status();
-  if (!API.tok || !API.url) { $('#main').innerHTML = vLogin(); $('.top .in').classList.add('solo'); return; } $('.top .in').classList.remove('solo');
+  if (!API.tok || !API.url) { $('#main').innerHTML = vLogin(); $('.top .in').classList.add('solo'); return; }
+  if (needsSetup() && !S.su) startSetup(false);
+  if (S.su || S.showCode) { $('.top .in').classList.add('solo'); $('#main').innerHTML = S.showCode ? vCode() : SUP.vSetup(S.su, today()); return; }
+  $('.top .in').classList.remove('solo');
+  if (!tabOn(S.tab)) S.tab = 'today';
   const V = { today: vToday, train: vTrain, food: vFood, study: vStudy, prog: vProg, set: vSet }[S.tab] || vToday; $('#main').innerHTML = V(d); if (S.tab === 'prog') drawCharts();
 }
 function meter(label, val, tg, unit, mode) { const p = tg ? Math.min(100, val / tg * 100) : 0; const cls = mode === 'cap' ? (val > tg * 1.03 ? 'bad' : '') : (val >= tg ? 'ok' : ''); return `<div class="m"><div class="lab"><span>${label}</span><span>${f0(val)} / ${f0(tg)} ${unit}</span></div><div class="bar"><i class="${cls}" style="width:${p}%"></i></div></div>`; }
 
 function vLogin() {
-  return `<section class="hero" style="margin-top:22px"><div class="big" style="font-size:56px">GRIND<span style="color:var(--acc)">.</span></div><p class="small mute">Sign in to your own server. You only do this once per device.</p>
-  ${S.loginMsg ? `<p class="small" style="color:var(--bad)">${esc(S.loginMsg)}</p>` : ''}
-  <label class="f" style="margin-top:10px">App password<input type="password" id="lgPw" autocomplete="current-password" placeholder="The APP_PASSWORD you set in GitHub"></label>
-  <details style="margin-top:8px"${CFG.api ? '' : ' open'}><summary>Server address</summary><input type="text" id="lgApi" value="${esc(API.url || CFG.api || '')}" placeholder="https://grind-api.your-name.workers.dev"></details>
-  <button class="btn pri" style="margin-top:12px;width:100%" data-a="login">Sign in</button></section>
+  const st = S.wel || {};
+  return `<section class="hero" style="margin-top:22px"><div class="big" style="font-size:56px">GRIND<span style="color:var(--acc)">.</span></div><p class="small" style="margin:0">Workouts, food, water and sleep, with a coach that nags you to stay on it. No account, no password: answer a few questions and Grind builds your plan.</p></section>
+  ${S.loginMsg ? `<p class="small" style="color:var(--bad);font-weight:600">${esc(S.loginMsg)}</p>` : ''}
+  <section class="card"><h3>New here?</h3><label class="f">Invite code<input type="text" id="wInv" value="${esc(st.inv || '')}" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="From whoever sent you the link"></label>
+  ${st.err1 ? `<p class="su-err">${esc(st.err1)}</p>` : ''}<button class="btn pri" style="margin-top:10px;width:100%" data-a="signup" ${st.busy ? 'disabled' : ''}>${st.busy === 1 ? 'Starting…' : 'Start my plan'}</button></section>
+  <section class="card"><h3>Already have a safe code?</h3><p class="small mute" style="margin-top:0">It brings your plan and logs back on a new or reset phone.</p><label class="f">Safe code<input type="text" id="wCode" value="${esc(st.code || '')}" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="GRIND-XXXX-XXXX"></label>
+  ${st.err2 ? `<p class="su-err">${esc(st.err2)}</p>` : ''}<button class="btn" style="margin-top:10px;width:100%" data-a="restore" ${st.busy ? 'disabled' : ''}>${st.busy === 2 ? 'Checking…' : 'Restore my plan'}</button>
+  <details style="margin-top:12px"><summary class="small">App owner? Sign in with the app password</summary><input type="password" id="lgPw" autocomplete="current-password" placeholder="APP_PASSWORD" style="margin-top:6px"><button class="btn sm" style="margin-top:8px" data-a="login">Sign in</button></details>
+  ${CFG.api ? '' : `<details style="margin-top:8px" open><summary class="small">Server address</summary><input type="text" id="lgApi" value="${esc(API.url || '')}" placeholder="https://grind-api.your-name.workers.dev"></details>`}</section>
   ${isIOS() && !standalone() ? `<section class="card small"><b>On iPhone:</b> tap Share → Add to Home Screen, then open Grind from the icon. Notifications only work from the icon.</section>` : ''}`;
 }
+function vCode() {
+  return `<h2>Your safe code</h2><p class="small">Your plan is saved under this code. If you lose your phone or sign out, it's the only way back in. Screenshot it or put it in your notes.</p>
+  <section class="hero" style="text-align:center"><div class="big" style="font-size:clamp(30px,9vw,54px);white-space:nowrap;letter-spacing:.02em">${esc(S.showCode)}</div><button class="btn sm" style="margin-top:10px" data-a="copycode">${S.copied ? 'Copied ✓' : 'Copy code'}</button></section>
+  <p class="small" style="border-left:4px solid var(--warn);padding:6px 10px">Anyone with this code can open your plan, so keep it private. Nobody can look it up for you if it's lost.</p>
+  <div class="su-foot"><button class="btn pri" data-a="codeok">I saved it. Show me today</button></div>`;
+}
+function startSetup(redo) { const saved = LS.get('sudraft'); S.su = { draft: redo && S.set.setup ? clone(S.set.setup) : (saved && saved.draft) || SUP.newDraft(), step: redo ? 0 : (saved && saved.step) || 0, err: '', canCancel: !!redo }; }
+const saveDraft = () => { if (S.su && !S.su.canCancel) LS.set('sudraft', { draft: S.su.draft, step: S.su.step }); };
 
 function pushCard(compact) {
   if (pushOn()) return compact ? '' : `<p class="small" style="margin-top:0;color:var(--ok);font-weight:700">Notifications are on.</p><button class="btn sm" data-a="testpush">Send a test</button>`;
@@ -191,13 +229,14 @@ function pushCard(compact) {
 function vToday(d) {
   const Pl = planFor(d); const T = S.set.tg; const t = totals(d); const left = T.kcal - t.kcal; const D = S.days[d] || {}; const wtr = water(d);
   const wi = Pl.wi; const wk = wi.pre ? 'Program starts ' + fmtDate(S.set.start) : `Week ${wi.n} · ${wi.deload ? 'deload week' : 'cycle week ' + (wi.c + 1) + ' of 5'}`;
-  let h = pushCard(true) + wheelCard(d) + `<section class="hero"><div class="ey">${esc(fmtDate(d))} · ${esc(Pl.title)} · ${esc(wk)}</div>
+  let h = pushCard(true) + wheelCard(d) + (!tracks('food') ? `<p class="tiny mute" style="margin:2px 0 0">${esc(fmtDate(d))} · ${esc(Pl.title)} · ${esc(wk)}</p>` : `<section class="hero"><div class="ey">${esc(fmtDate(d))} · ${esc(Pl.title)} · ${esc(wk)}</div>
  <div class="big${left < 0 ? ' over' : ''}">${f0(Math.abs(left))}<small>${left < 0 ? 'kcal over' : 'kcal left'}</small></div>
  <div class="meters">${meter('Protein', t.p, T.p, 'g')}${meter('Carbs', t.c, T.c, 'g', 'cap')}${meter('Fat', t.f, T.f, 'g', 'cap')}${meter('Fiber', t.fib, T.fib, 'g')}</div>
- <div class="row" style="margin-top:12px"><button class="btn sm" data-a="tab" data-v="food">Log food</button><button class="btn sm" data-a="toinbox">Snap for later</button><span class="tiny mute">${f0(t.kcal)} eaten of ${f0(T.kcal)}</span></div></section>`;
-  h += `<section class="card"><h3>Today's work</h3>` + (Pl.ses.length ? Pl.ses.map(s => { const st = sesStatus(d, s); const [c, l] = ST[st]; return `<div class="sess"><div class="t">${esc(t12(s.time).replace(' ', ''))}</div><div style="flex:1"><div class="n">${esc(s.kind === 'lift' ? s.name + ' lift' : s.name + ' · ' + s.min + ' min')}</div><span class="chip ${c}">${l}</span></div><button class="btn sm${st === 'done' ? '' : ' pri'}" data-a="open" data-v="${s.id}">${st === 'done' ? 'View' : 'Go'}</button></div>`; }).join('') : `<p class="empty">Rest day. No lifting, no scheduled cardio. Hit your food, water and steps, then do your Sunday review.</p>`) + `</section>`;
+ <div class="row" style="margin-top:12px"><button class="btn sm" data-a="tab" data-v="food">Log food</button><button class="btn sm" data-a="toinbox">Snap for later</button><span class="tiny mute">${f0(t.kcal)} eaten of ${f0(T.kcal)}</span></div></section>`);
+  if (Pl.ses.length || tracks('lift') || tracks('cardio')) h += `<section class="card"><h3>Today's work</h3>` + (Pl.ses.length ? Pl.ses.map(s => { const st = sesStatus(d, s); const [c, l] = ST[st]; return `<div class="sess"><div class="t">${esc(t12(s.time).replace(' ', ''))}</div><div style="flex:1"><div class="n">${esc(s.kind === 'lift' ? s.name + ' lift' : s.name + ' · ' + s.min + ' min')}</div><span class="chip ${c}">${l}</span></div><button class="btn sm${st === 'done' ? '' : ' pri'}" data-a="open" data-v="${s.id}">${st === 'done' ? 'View' : 'Go'}</button></div>`; }).join('') : `<p class="empty">Rest day. Nothing scheduled. Recover, eat, drink your water.</p>`) + `</section>`;
   const nm = S.set.mil.find(([tm, oz]) => wtr < oz);
-  h += `<section class="card"><div class="row"><h3 style="margin:0">Water</h3><span class="sp" style="font:800 28px 'Barlow Condensed'">${f1(wtr)}<span class="tiny mute"> / ${T.water} oz</span></span></div>
+  if (tracks('habit') && (S.set.habits || []).length) { const hb = S.set.habits.filter(x => (x.days || [0, 1, 2, 3, 4, 5, 6]).includes(Pl.dow)); if (hb.length) h += `<section class="card"><h3>Habits</h3>${hb.map(x => { const on = !!(D.habits || {})[x.id]; return `<div class="sess"><div style="flex:1;font-weight:600">${esc(x.n)}</div><button class="btn sm${on ? ' ok' : ' pri'}" data-a="habit" data-v="${esc(x.id)}">${on ? 'Done ✓' : 'Done'}</button></div>`; }).join('')}</section>`; }
+  if (tracks('water')) h += `<section class="card"><div class="row"><h3 style="margin:0">Water</h3><span class="sp" style="font:800 28px 'Barlow Condensed'">${f1(wtr)}<span class="tiny mute"> / ${T.water} oz</span></span></div>
  <div class="bar"><i class="${wtr >= T.water ? 'ok' : ''}" style="width:${Math.min(100, wtr / T.water * 100)}%"></i></div>
  <div class="tiny mute" style="margin-top:6px">${nm ? `Next: ${nm[1]} oz by ${t12(nm[0])} (${f1(nm[1] - wtr)} to go). These are running totals.` : 'Goal hit. Keep sipping with thirst.'}</div>
  <div class="qa">${[8, 12, 16, 16.9, 20, 24, 32].map(o => `<button class="btn" data-a="water" data-v="${o}">+${o}</button>`).join('')}<button class="btn ghost" data-a="wundo" ${D.water && D.water.length ? '' : 'disabled'}>Undo</button></div></section>`;
@@ -206,14 +245,14 @@ function vToday(d) {
  <div class="row" style="margin-top:8px"><button class="btn pri" data-a="ai" ${S.busy ? 'disabled' : ''}>${S.busy ? 'Working…' : 'Send'}</button><label class="btn" style="display:inline-flex;align-items:center">Photo<input type="file" id="aiImg" accept="image/*" hidden></label><span class="tiny mute" id="imgName">${esc(S.aiImg ? S.aiImg.name || 'photo' : '')}</span></div>
  <div id="aiOut">${aiResult()}</div></section>`;
   const sl = D.sleep || {}; const sh = sleepHrs(sl);
-  h += `<section class="card"><h3>Body &amp; habits</h3><div class="grid2">
- <label class="f">Morning weight (lb)<input type="number" inputmode="decimal" step="0.1" data-ch="dv" data-k="weight" value="${esc(D.weight ?? '')}" placeholder="lb"></label>
- <label class="f">Steps<input type="number" inputmode="numeric" data-ch="dv" data-k="steps" value="${esc(D.steps ?? '')}" placeholder="${T.steps}"></label>
- <label class="f">Bed (last night)<input type="time" data-ch="sleep" data-k="bed" value="${esc(sl.bed || '')}"></label>
+  if (tracks('weight') || tracks('steps') || tracks('sleep')) h += `<section class="card"><h3>Body</h3><div class="grid2">
+ ${tracks('weight') ? `<label class="f">Morning weight (lb)<input type="number" inputmode="decimal" step="0.1" data-ch="dv" data-k="weight" value="${esc(D.weight ?? '')}" placeholder="lb"></label>` : ''}
+ ${tracks('steps') ? `<label class="f">Steps<input type="number" inputmode="numeric" data-ch="dv" data-k="steps" value="${esc(D.steps ?? '')}" placeholder="${T.steps}"></label>` : ''}
+ ${tracks('sleep') ? `<label class="f">Bed (last night)<input type="time" data-ch="sleep" data-k="bed" value="${esc(sl.bed || '')}"></label>
  <label class="f">Woke up<input type="time" data-ch="sleep" data-k="wake" value="${esc(sl.wake || '')}"></label>
- <label class="f">Awake in the night (min)<input type="number" inputmode="numeric" data-ch="sleep" data-k="awake" value="${esc(sl.awake ?? '')}" placeholder="0"></label>
- <label class="f">Waist (in)${Pl.dow === 0 ? ' <span class="chip acc">Sunday</span>' : ''}<input type="number" inputmode="decimal" step="0.1" data-ch="dv" data-k="waist" value="${esc(D.waist ?? '')}" placeholder="at navel"></label></div>
- <div class="tiny mute" style="margin-top:8px">${sh != null ? `Sleep: ${f1(sh)} h (goal 7–9)` : 'Sleep counts toward the day you wake up.'}${num(D.steps) != null ? ` · Steps ${Math.round(D.steps / T.steps * 100)}% of goal` : ''}</div></section>`;
+ <label class="f">Awake in the night (min)<input type="number" inputmode="numeric" data-ch="sleep" data-k="awake" value="${esc(sl.awake ?? '')}" placeholder="0"></label>` : ''}
+ ${tracks('weight') ? `<label class="f">Waist (in)${Pl.dow === 0 ? ' <span class="chip acc">Sunday</span>' : ''}<input type="number" inputmode="decimal" step="0.1" data-ch="dv" data-k="waist" value="${esc(D.waist ?? '')}" placeholder="at navel"></label>` : ''}</div>
+ <div class="tiny mute" style="margin-top:8px">${tracks('sleep') ? (sh != null ? `Sleep: ${f1(sh)} h (goal ${T.sleep})` : 'Sleep counts toward the day you wake up.') : ''}${tracks('steps') && num(D.steps) != null ? ` · Steps ${Math.round(D.steps / T.steps * 100)}% of goal` : ''}</div></section>`;
   const on = S.set.supps.filter(s => s.on);
   if (on.length) h += `<section class="card"><h3>Supplements</h3>${on.map(s => { const v = (D.supps || {})[s.id]; return `<div class="sess"><div class="t">${esc(t12(s.time).replace(' ', ''))}</div><div style="flex:1;font-weight:600">${esc(s.name)}</div><button class="btn sm${v === 'taken' ? ' ok' : ''}" data-a="supp" data-v="${s.id}" data-s="taken">${v === 'taken' ? 'Taken' : 'Take'}</button><button class="btn sm ghost" data-a="supp" data-v="${s.id}" data-s="skipped">${v === 'skipped' ? 'Skipped' : 'Skip'}</button></div>`; }).join('')}</section>`;
   const ck = D.check || {};
@@ -226,7 +265,7 @@ function vToday(d) {
 function weekOf(d) { const mon = addD(d, -((pd(d).getDay() + 6) % 7)); return [0, 1, 2, 3, 4, 5, 6].map(i => addD(mon, i)); }
 function wheelCard(d) {
   const day = P.checklist(S, d); const dd = day.filter(x => x.done).length, dt = day.length;
-  let wd = 0, wt = 0; for (const k of weekOf(d)) { const c = P.checklist(S, k); wt += c.length; wd += c.filter(x => x.done).length; }
+  let wd = 0, wt = 0; for (const k of weekOf(d)) { if (S.set.joined && k < S.set.joined) continue; const c = P.checklist(S, k); wt += c.length; wd += c.filter(x => x.done).length; }
   const dp = dt ? dd / dt : 0, wp = wt ? wd / wt : 0; const wk = weekOf(d);
   const ring = (r, p, cls) => { const C = 2 * Math.PI * r; return `<circle cx="100" cy="100" r="${r}" class="trk"/>` + (p > 0 ? `<circle cx="100" cy="100" r="${r}" class="${cls}" stroke-dasharray="${(C * p).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 100 100)"/>` : ''); };
   return `<section class="card wheel"><div class="wrow"><svg viewBox="0 0 200 200" class="rings" role="img" aria-label="Today ${Math.round(dp * 100)} percent, week ${Math.round(wp * 100)} percent">${ring(84, wp, 'wk')}${ring(58, dp, 'dy')}<text x="100" y="98" text-anchor="middle" class="pct">${Math.round(dp * 100)}%</text><text x="100" y="120" text-anchor="middle" class="pl">today</text></svg>
@@ -349,7 +388,7 @@ function vFood(d) {
   let h = `<section class="hero"><div class="ey">${esc(fmtDate(d))} · food</div><div class="big${t.kcal > T.kcal ? ' over' : ''}">${f0(t.kcal)}<small>of ${f0(T.kcal)} kcal</small></div>
  <div class="meters">${meter('Protein', t.p, T.p, 'g')}${meter('Carbs', t.c, T.c, 'g', 'cap')}${meter('Fat', t.f, T.f, 'g', 'cap')}${meter('Fiber', t.fib, T.fib, 'g')}</div></section>`;
   h += inboxCard(d);
-  h += `<section class="card"><h3>Log a saved meal</h3><div class="grid2">${MEALS.map(m => { const n = F.filter(e => e.meal === m.id && e.tpl === m.id).length; const kc = m.items.reduce((a, [id, amt]) => a + (L[id] ? L[id].kcal * amt / L[id].base : 0), 0); return `<button class="btn" style="height:auto;padding:10px;text-align:left;display:block" data-a="meal" data-v="${m.id}"><b>${esc(m.name)}</b>${n ? ' <span class="chip ok">Logged</span>' : ''}<br><span class="tiny mute">${esc(t12(m.time))} · about ${f0(kc)} kcal</span></button>`; }).join('')}</div>
+  if (myMeals().length) h += `<section class="card"><h3>Log a saved meal</h3><div class="grid2">${myMeals().map(m => { const n = F.filter(e => e.meal === m.id && e.tpl === m.id).length; const kc = m.items.reduce((a, [id, amt]) => a + (L[id] ? L[id].kcal * amt / L[id].base : 0), 0); return `<button class="btn" style="height:auto;padding:10px;text-align:left;display:block" data-a="meal" data-v="${m.id}"><b>${esc(m.name)}</b>${n ? ' <span class="chip ok">Logged</span>' : ''}<br><span class="tiny mute">${esc(t12(m.time))} · about ${f0(kc)} kcal</span></button>`; }).join('')}</div>
  <p class="note">One tap logs what you actually ate from that template. Change any amount below. Planned meals never log themselves.</p></section>`;
   h += `<section class="card"><h3>What you ate</h3>`;
   if (!F.length) h += `<p class="empty">Nothing logged ${d === today() ? 'yet. Skipping breakfast is fine.' : 'this day.'}</p>`;
@@ -374,6 +413,7 @@ function rangeDays(n, end = S.cur) { const out = []; for (let i = n - 1; i >= 0;
 function stats(ds) {
   const r = { kcal: [], p: [], water: [], sleep: [], steps: [], cmin: 0, cx: 0, lifts: 0, liftsPlan: 0, sets: 0, cardioDone: 0, cardioPlan: 0, smin: 0, sDone: 0, sPlan: 0 };
   for (const d of ds) {
+    if (S.set.joined && d < S.set.joined) continue; // days before someone joined don't count against them
     const D = S.days[d] || {}; if ((D.food || []).length) { const t = totals(d); r.kcal.push(t.kcal); r.p.push(t.p); } const w = water(d); if (w) r.water.push(w); const sh = sleepHrs(D.sleep); if (sh) r.sleep.push(sh); if (num(D.steps) != null) r.steps.push(num(D.steps));
     const Pl = planFor(d); if (!Pl.wi.pre) for (const s of Pl.ses) { const st = sesStatus(d, s); const cnt = d < today() || st === 'done' || st === 'skipped'; if (s.kind === 'study') { if (cnt) { r.sPlan++; if (st === 'done') r.sDone++; } const X = (D.study || {})[s.id]; if (X && X.done) r.smin += num(X.min) || s.min; } else if (s.kind === 'lift') { if (cnt) { r.liftsPlan++; if (st === 'done') r.lifts++; } } else { if (cnt) { r.cardioPlan++; if (st === 'done') r.cardioDone++; } const C = (D.cardio || {})[s.id]; if (C && C.done && num(C.min)) { r.cmin += num(C.min); r.cx += Math.max(0, num(C.min) - s.min); } } }
     for (const k in (D.cardio || {})) if (k.startsWith('x')) { const m = num(D.cardio[k].min); if (m) { r.cmin += m; r.cx += m; } }
@@ -386,21 +426,22 @@ function streak() { let n = 0, d = today(); if (!(S.days[d]?.food || []).length)
 function vProg() {
   const ds = rangeDays(S.range); const st = stats(ds); const T = S.set.tg;
   let h = `<h2>Progress</h2><div class="row"><div class="seg">${[7, 30, 90].map(n => `<button class="${S.range === n ? 'on' : ''}" data-a="range" data-v="${n}">${n} days</button>`).join('')}</div><span class="tiny mute sp">ending ${esc(fmtDate(S.cur))}</span></div>`;
-  h += `<section class="card"><div class="row"><h3 style="margin:0">Weight</h3><span class="tiny mute sp">dots = weigh-ins · line = 7-day average</span></div><div class="fig"><svg id="wsvg" role="img" aria-label="Weight trend"></svg></div><div class="tiny mute" id="wnote"></div></section>`;
-  h += `<div class="tiles">
- <div class="tile"><div class="v">${f0(st.akcal)}</div><div class="l">Avg kcal · ${st.kcal.length} logged day${st.kcal.length === 1 ? '' : 's'} · goal ${f0(T.kcal)}</div></div>
- <div class="tile"><div class="v">${f0(st.ap)}<span class="tiny"> g</span></div><div class="l">Avg protein · goal ${T.p} g</div></div>
- <div class="tile"><div class="v">${st.lifts}/${st.liftsPlan}</div><div class="l">Lifts done (rest days don't count against you)</div></div>
- <div class="tile"><div class="v">${st.sets}</div><div class="l">Working sets done</div></div>
- <div class="tile"><div class="v">${f0(st.cmin)}<span class="tiny"> min</span></div><div class="l">Cardio · ${f0(st.cx)} min extra · ${st.cardioDone}/${st.cardioPlan} sessions</div></div>
- <div class="tile"><div class="v">${f1(st.aw)}<span class="tiny"> oz</span></div><div class="l">Avg water · goal ${T.water}</div></div>
- <div class="tile"><div class="v">${f1(st.as)}<span class="tiny"> h</span></div><div class="l">Avg sleep · ${st.sleep.length} night${st.sleep.length === 1 ? '' : 's'} logged</div></div>
- <div class="tile"><div class="v">${streak()}</div><div class="l">Day food-logging streak</div></div>
- <div class="tile"><div class="v">${f0(st.smin)}<span class="tiny"> min</span></div><div class="l">FE study · ${st.sDone}/${st.sPlan} sessions</div></div></div>`;
+  if (tracks('weight')) h += `<section class="card"><div class="row"><h3 style="margin:0">Weight</h3><span class="tiny mute sp">dots = weigh-ins · line = 7-day average</span></div><div class="fig"><svg id="wsvg" role="img" aria-label="Weight trend"></svg></div><div class="tiny mute" id="wnote"></div></section>`;
+  h += `<div class="tiles">${[
+    ['food', `<div class="tile"><div class="v">${f0(st.akcal)}</div><div class="l">Avg kcal · ${st.kcal.length} logged day${st.kcal.length === 1 ? '' : 's'} · goal ${f0(T.kcal)}</div></div>`],
+    ['food', `<div class="tile"><div class="v">${f0(st.ap)}<span class="tiny"> g</span></div><div class="l">Avg protein · goal ${T.p} g</div></div>`],
+    ['lift', `<div class="tile"><div class="v">${st.lifts}/${st.liftsPlan}</div><div class="l">Lifts done (rest days don't count against you)</div></div>`],
+    ['lift', `<div class="tile"><div class="v">${st.sets}</div><div class="l">Working sets done</div></div>`],
+    ['cardio', `<div class="tile"><div class="v">${f0(st.cmin)}<span class="tiny"> min</span></div><div class="l">Cardio · ${f0(st.cx)} min extra · ${st.cardioDone}/${st.cardioPlan} sessions</div></div>`],
+    ['water', `<div class="tile"><div class="v">${f1(st.aw)}<span class="tiny"> oz</span></div><div class="l">Avg water · goal ${T.water}</div></div>`],
+    ['sleep', `<div class="tile"><div class="v">${f1(st.as)}<span class="tiny"> h</span></div><div class="l">Avg sleep · ${st.sleep.length} night${st.sleep.length === 1 ? '' : 's'} logged</div></div>`],
+    ['food', `<div class="tile"><div class="v">${streak()}</div><div class="l">Day food-logging streak</div></div>`],
+    ['study', `<div class="tile"><div class="v">${f0(st.smin)}<span class="tiny"> min</span></div><div class="l">FE study · ${st.sDone}/${st.sPlan} sessions</div></div>`]
+  ].filter(([k]) => k === 'study' ? hasStudy() : tracks(k)).map(x => x[1]).join('')}</div>`;
 
   const best = {}; for (const d of Object.keys(S.days).sort()) { const L = S.days[d].lift || {}; for (const sid in L) for (const e of L[sid].ex) for (const x of e.sets) { if (!x.done) continue; const r = e1rm(x.w, x.r); const w = num(x.w); const b = best[e.n] || (best[e.n] = { e: 0, w: 0 }); if (r && r > b.e) b.e = r; if (w && w > b.w) b.w = w; } }
   const names = Object.keys(best).filter(n => best[n].w).sort((a, b) => best[b].e - best[a].e);
-  h += `<section class="card"><h3>Strength records</h3>${names.length ? `<table><thead><tr><th>Lift</th><th class="n">Heaviest</th><th class="n">Est. 1RM</th></tr></thead><tbody>${names.slice(0, 12).map(n => `<tr><td>${esc(n)}</td><td class="n">${f1(best[n].w)} lb</td><td class="n">${best[n].e ? f0(best[n].e) : '—'}</td></tr>`).join('')}</tbody></table><p class="note">Estimated 1-rep max uses Epley on sets of 12 reps or fewer. It's an estimate; machines aren't comparable to free weights.</p>` : '<p class="empty">Log some sets and your records show up here.</p>'}</section>`;
+  if (tracks('lift')) h += `<section class="card"><h3>Strength records</h3>${names.length ? `<table><thead><tr><th>Lift</th><th class="n">Heaviest</th><th class="n">Est. 1RM</th></tr></thead><tbody>${names.slice(0, 12).map(n => `<tr><td>${esc(n)}</td><td class="n">${f1(best[n].w)} lb</td><td class="n">${best[n].e ? f0(best[n].e) : '—'}</td></tr>`).join('')}</tbody></table><p class="note">Estimated 1-rep max uses Epley on sets of 12 reps or fewer. It's an estimate; machines aren't comparable to free weights.</p>` : '<p class="empty">Log some sets and your records show up here.</p>'}</section>`;
   const rv = Object.keys(S.days).filter(d => S.days[d].review).sort().pop();
   h += `<section class="card"><h3>Sunday review</h3><p class="small mute" style="margin-top:0">The AI reads the last 7 days and follows your plan's rules: one change at a time, only after two steady weeks, and nothing changes unless you approve it.</p><button class="btn pri" data-a="review" ${S.busy ? 'disabled' : ''}>${S.busy ? 'Writing…' : 'Write my review'}</button><div class="ai-out" id="revOut">${rv ? '<span class="tiny mute">' + esc(fmtDate(rv)) + '</span>\n' + esc(S.days[rv].review.text) : ''}</div></section>`;
   return h;
@@ -424,29 +465,70 @@ function drawCharts() {
 
 function vSet() {
   const s = S.set; const T = s.tg; const tf = (k, l, step) => `<label class="f">${l}<input type="number" inputmode="decimal" step="${step || 1}" data-ch="tg" data-k="${k}" value="${esc(T[k])}"></label>`;
+  const code = normCode(API.tok);
   return `<h2>Settings</h2><section class="card">${pushCard(false)}</section>
- <section class="card"><h3>Program</h3><div class="grid2"><label class="f">Week 1 starts (a Monday)<input type="date" data-ch="sv" data-k="start" value="${esc(s.start)}"></label><label class="f">Saturday lift time<input type="time" data-ch="sv" data-k="satTime" value="${esc(s.satTime)}"></label><label class="f">Weight jump when earned (lb)<input type="number" step="0.5" data-ch="sv" data-k="inc" value="${esc(s.inc)}"></label></div><p class="note">The 5-week cycle repeats: weeks 1–4 build cardio, week 5 is a deload. Edits here never rewrite workouts you've already logged.</p></section>
- <section class="card"><h3>Rest between sets</h3><div class="grid2">${[['c', 'Big lifts', 60, 300], ['o', 'Other lifts', 30, 180], ['s', 'Timed holds', 15, 120]].map(([k, l, lo, hi]) => `<label class="f">${l}<select data-ch="rest" data-k="${k}">${Array.from({ length: (hi - lo) / 15 + 1 }, (_, n) => lo + n * 15).map(v => `<option value="${v}"${+s.rest[k] === v ? ' selected' : ''}>${mmss(v)}</option>`).join('')}</select></label>`).join('')}</div><p class="note">Big lifts are the main compound moves (presses, squats, rows, pulldowns). Timed holds are planks and the like. The timer starts when you tick a set; use −15 / +15 to tweak a single rest.</p></section>
+ ${s.prog ? `<section class="card"><div class="row"><h3 style="margin:0">My plan</h3><button class="btn sm sp" data-a="redo">Redo setup</button></div><p class="note" style="margin-top:6px">Redo setup asks the questions again (your answers are filled in) and rebuilds your program and targets. Your logs stay.</p><details><summary>See the full plan</summary>${SUP.planView(s, false)}</details></section>` : ''}
+ ${tracks('lift') ? `<section class="card"><h3>Program</h3><div class="grid2"><label class="f">Week 1 starts (a Monday)<input type="date" data-ch="sv" data-k="start" value="${esc(s.start)}"></label>${s.prog ? '' : `<label class="f">Saturday lift time<input type="time" data-ch="sv" data-k="satTime" value="${esc(s.satTime)}"></label>`}<label class="f">Weight jump when earned (lb)<input type="number" step="0.5" data-ch="sv" data-k="inc" value="${esc(s.inc)}"></label></div><p class="note">Every 5th week is a deload: about a third fewer sets so you recover. Edits here never rewrite workouts you've already logged.</p></section>` : ''}
+ ${tracks('lift') ? '' : '<!--'}<section class="card"><h3>Rest between sets</h3><div class="grid2">${[['c', 'Big lifts', 60, 300], ['o', 'Other lifts', 30, 180], ['s', 'Timed holds', 15, 120]].map(([k, l, lo, hi]) => `<label class="f">${l}<select data-ch="rest" data-k="${k}">${Array.from({ length: (hi - lo) / 15 + 1 }, (_, n) => lo + n * 15).map(v => `<option value="${v}"${+s.rest[k] === v ? ' selected' : ''}>${mmss(v)}</option>`).join('')}</select></label>`).join('')}</div><p class="note">Big lifts are the main compound moves (presses, squats, rows, pulldowns). Timed holds are planks and the like. The timer starts when you tick a set; use −15 / +15 to tweak a single rest.</p></section>${tracks('lift') ? '' : '-->'}
 ${Object.keys(s.swap || {}).length ? ` <section class="card"><h3>Exercise swaps</h3>${Object.entries(s.swap).map(([a, b]) => `<div class="row" style="padding:8px 0;border-top:1px solid var(--line)"><span style="flex:1">${esc(a)} → <b>${esc(b)}</b></span><button class="btn sm ghost" data-a="swaprm" data-v="${esc(a)}">Undo</button></div>`).join('')}<p class="note">Used in future workouts. Days you've already started keep what they had.</p></section>` : ''}
  <section class="card"><h3>Daily targets</h3><div class="grid2">${tf('kcal', 'Calories')}${tf('p', 'Protein (g)')}${tf('c', 'Carbs (g)')}${tf('f', 'Fat (g)')}${tf('fib', 'Fiber (g)')}${tf('water', 'Water (oz)')}${tf('steps', 'Steps')}${tf('sleep', 'Sleep (h)', 0.5)}</div><p class="note">Macros as set: ${f0(T.p * 4 + T.c * 4 + T.f * 9)} kcal (P×4 + C×4 + F×9). Calories burned in workouts are not added back.</p></section>
- <section class="card"><h3>Reminders</h3>${[['wake', 'Wake up'], ['weigh', 'Morning weigh-in'], ['water', 'Water'], ['eat', 'Eat something'], ['protein', 'Protein check (7:30 pm)'], ['roast', 'Roast 30 min before every session'], ['supps', 'Supplements'], ['bed', 'Bedtime'], ['review', 'Sunday review'], ['study', 'FE study (30 min before + at start)']].map(([k, l]) => `<label class="row" style="padding:8px 0;border-top:1px solid var(--line)"><input type="checkbox" data-ch="rem" data-k="${k}" ${s.rem[k] ? 'checked' : ''} style="width:22px;height:22px;min-height:0"> <span style="flex:1">${l}</span>${k === 'roast' ? `<button class="btn sm" data-a="testroast" type="button">Preview</button>` : ''}</label>`).join('')}
+ <section class="card"><h3>Reminders</h3>${[['wake', 'Wake up'], ['weigh', 'Morning weigh-in', 'weight'], ['water', 'Water', 'water'], ['eat', 'Eat something', 'food'], ['protein', 'Protein check (7:30 pm)', 'food'], ['roast', 'Roast 30 min before every session'], ['supps', 'Supplements'], ['bed', 'Bedtime', 'sleep'], ['review', 'Sunday review'], ['study', 'FE study (30 min before + at start)', 'study']].filter(([, , t]) => !t || (t === 'study' ? hasStudy() : tracks(t))).map(([k, l]) => `<label class="row" style="padding:8px 0;border-top:1px solid var(--line)"><input type="checkbox" data-ch="rem" data-k="${k}" ${s.rem[k] ? 'checked' : ''} style="width:22px;height:22px;min-height:0"> <span style="flex:1">${l}</span>${k === 'roast' ? `<button class="btn sm" data-a="testroast" type="button">Preview</button>` : ''}</label>`).join('')}
  <div class="grid2" style="margin-top:10px"><label class="f">Water checks every<select data-ch="svn" data-k="waterEvery">${[30, 45, 60, 90, 120].map(m => `<option value="${m}"${+s.waterEvery === m ? ' selected' : ''}>${m} min</option>`).join('')}</select></label><label class="row small" style="align-self:end;min-height:44px"><input type="checkbox" data-ch="sv2" data-k="waterNag" ${s.waterNag ? 'checked' : ''} style="width:22px;height:22px;min-height:0"> Nudge me even when I'm on pace</label></div>
  <label class="f" style="margin-top:10px">Roast level<select data-ch="sv" data-k="roast"><option value="mean"${s.roast === 'mean' ? ' selected' : ''}>Mean</option><option value="brutal"${s.roast === 'brutal' ? ' selected' : ''}>Brutal</option></select></label>
- <button class="btn sm" style="margin-top:10px" data-a="freshroast" ${S.busy ? 'disabled' : ''}>Get a fresh one from the AI</button><p class="note">Wake-up and bedtime follow your schedule: up 45 min before morning sessions, lights out 8 hours before tomorrow's wake-up. Your server checks every 5 minutes.</p></section>
- <section class="card"><h3>FE study schedule</h3>${(s.study || []).map((st, i) => `<div class="row" style="padding:8px 0;border-top:1px solid var(--line)"><select data-ch="stdy" data-i="${i}" data-k="d" style="width:92px">${DOW.map((n, k) => `<option value="${k}"${+st.d === k ? ' selected' : ''}>${n}</option>`).join('')}</select><input type="time" data-ch="stdy" data-i="${i}" data-k="time" value="${esc(st.time)}" style="width:120px"><input type="number" inputmode="numeric" data-ch="stdy" data-i="${i}" data-k="min" value="${esc(st.min)}" style="width:70px" aria-label="Minutes"><span class="tiny mute">min</span><button class="x sp" data-a="strm" data-i="${i}" aria-label="Remove">×</button></div>`).join('')}<button class="btn sm" data-a="stadd" style="margin-top:8px">+ Add a session</button><p class="note">Sessions show up on Today and in the progress wheel, with a heads-up 30 minutes before and a ping at start time.</p></section>
- <section class="card"><h3>Supplements</h3>${s.supps.map((p, i) => `<div class="row" style="padding:8px 0;border-top:1px solid var(--line)"><input type="checkbox" data-ch="supp" data-i="${i}" data-k="on" ${p.on ? 'checked' : ''} style="width:22px;height:22px;min-height:0" aria-label="On"><input type="text" data-ch="supp" data-i="${i}" data-k="name" value="${esc(p.name)}" style="flex:1"><input type="time" data-ch="supp" data-i="${i}" data-k="time" value="${esc(p.time)}" style="width:120px"></div>`).join('')}<p class="note">Off until you confirm you take them. Use the actual dose from your labels.</p></section>
+ <button class="btn sm" style="margin-top:10px" data-a="freshroast" ${S.busy ? 'disabled' : ''}>Get a fresh one from the AI</button>${s.prog ? `<div class="grid2" style="margin-top:10px"><label class="f">Wake up (weekdays)<input type="time" data-ch="sv" data-k="wake" value="${esc(s.wake || '06:30')}"></label><label class="f">Wake up (weekends)<input type="time" data-ch="sv" data-k="wakeE" value="${esc(s.wakeE || s.wake || '08:00')}"></label></div>` : ''}<p class="note">Wake-up and bedtime follow your schedule: up 45 min before morning sessions, lights out 8 hours before tomorrow's wake-up. Reminders go out every 5 minutes.</p></section>
+ ${hasStudy() || !s.prog ? '' : '<!--'}<section class="card"><h3>FE study schedule</h3>${(s.study || []).map((st, i) => `<div class="row" style="padding:8px 0;border-top:1px solid var(--line)"><select data-ch="stdy" data-i="${i}" data-k="d" style="width:92px">${DOW.map((n, k) => `<option value="${k}"${+st.d === k ? ' selected' : ''}>${n}</option>`).join('')}</select><input type="time" data-ch="stdy" data-i="${i}" data-k="time" value="${esc(st.time)}" style="width:120px"><input type="number" inputmode="numeric" data-ch="stdy" data-i="${i}" data-k="min" value="${esc(st.min)}" style="width:70px" aria-label="Minutes"><span class="tiny mute">min</span><button class="x sp" data-a="strm" data-i="${i}" aria-label="Remove">×</button></div>`).join('')}<button class="btn sm" data-a="stadd" style="margin-top:8px">+ Add a session</button><p class="note">Sessions show up on Today and in the progress wheel, with a heads-up 30 minutes before and a ping at start time.</p></section>${hasStudy() || !s.prog ? '' : '-->'}
+ <section class="card"><h3>Supplements</h3>${s.supps.map((p, i) => `<div class="row" style="padding:8px 0;border-top:1px solid var(--line)"><input type="checkbox" data-ch="supp" data-i="${i}" data-k="on" ${p.on ? 'checked' : ''} style="width:22px;height:22px;min-height:0" aria-label="On"><input type="text" data-ch="supp" data-i="${i}" data-k="name" value="${esc(p.name)}" style="flex:1"><input type="time" data-ch="supp" data-i="${i}" data-k="time" value="${esc(p.time)}" style="width:120px"><button class="x" data-a="supprm" data-i="${i}" aria-label="Remove">×</button></div>`).join('') || '<p class="empty">None yet.</p>'}<button class="btn sm" style="margin-top:8px" data-a="suppadd">+ Add a supplement</button><p class="note">Ticked ones show on Today with a reminder at their time. Use the actual dose from your labels.</p></section>
  <section class="card"><h3>Free AI</h3><label class="row" style="padding:6px 0"><input type="checkbox" data-ch="sv2" data-k="autoInbox" ${s.autoInbox ? 'checked' : ''} style="width:22px;height:22px;min-height:0"> <span>Log the food inbox automatically</span></label>
- <label class="f">Gemini model<input type="text" data-ch="sv" data-k="model" value="${esc(s.model)}" autocapitalize="off" spellcheck="false"></label><p class="note">Free tier from Google AI Studio. If you see "model not found", copy a current Flash-Lite model name from AI Studio into this box. Free-tier requests can be used by Google to improve its products.</p></section>
- <section class="card"><h3>Your data</h3><p class="small" style="margin-top:0">Stored on your own Cloudflare server. Only someone with your app password can read it.</p>
- <div class="row"><button class="btn" data-a="export">Copy backup</button><button class="btn ghost" data-a="logout">Sign out of this phone</button></div>
+ ${S.me && S.me.owner ? `<label class="f">Gemini model<input type="text" data-ch="sv" data-k="model" value="${esc(s.model)}" autocapitalize="off" spellcheck="false"></label>` : ''}<p class="note">Uses Google's free Gemini AI, shared by everyone on this app, so if it says it's busy, give it a minute. Google can use free-tier requests to improve its products.</p></section>
+ ${S.me && S.me.owner ? `<section class="card"><h3>Invite friends</h3><p class="small" style="margin-top:0">New people need this code once to sign up. Change it any time; people already in keep their access. Leave it empty to close sign-ups.</p><div class="row"><input type="text" id="invTxt" value="${esc(S.invite ?? S.me.invite ?? '')}" autocapitalize="characters" spellcheck="false" style="flex:1" aria-label="Invite code"><button class="btn" data-a="invsave">Save</button></div><button class="btn sm" style="margin-top:8px" data-a="invcopy">Copy an invite message</button></section>` : ''}
+ ${code ? `<section class="card"><h3>Safe code</h3><p class="small mute" style="margin-top:0">Brings your plan back on a new phone. Keep it private.</p><div class="row"><span style="font:800 26px 'Barlow Condensed';letter-spacing:.02em;flex:1">${S.codeShown ? esc(code) : 'GRIND-••••-••••'}</span><button class="btn sm" data-a="codeshow">${S.codeShown ? 'Hide' : 'Show'}</button><button class="btn sm" data-a="copycode">${S.copied ? 'Copied ✓' : 'Copy'}</button></div></section>` : ''}
+ <section class="card"><h3>Your data</h3><p class="small" style="margin-top:0">Saved on the Grind server under your safe code. Only someone with your code can open it.</p>
+ <div class="row"><button class="btn" data-a="export">Copy backup</button><button class="btn ghost" data-a="logout">${S.confirmOut ? 'Tap again to sign out' : 'Sign out of this phone'}</button></div>${S.confirmOut ? `<p class="small" style="color:var(--warn);margin:8px 0 0">Make sure you have your safe code first. Signing out clears this phone; the code brings it all back.</p>` : ''}
  <details style="margin-top:8px"><summary>Restore or bring over the Claude version</summary><p class="note">In the Claude version, go to Settings → Copy backup, then paste it here.</p><textarea id="impTxt" placeholder="Paste a backup here"></textarea><button class="btn" style="margin-top:8px" data-a="import">Check backup</button><div id="impOut" class="tiny"></div></details></section>`;
 }
 
 /* ---------- actions ---------- */
 function liftMut(d, sid) { const L = liftSes(d, sid, true); if (!L.start) L.start = Date.now(); if (L.st === 'planned') L.st = 'active'; return L; }
 const A = {
-  async login() { const pw = $('#lgPw').value; const url = (($('#lgApi') && $('#lgApi').value) || API.url || CFG.api || '').trim().replace(/\/$/, ''); if (!pw || !url) { S.loginMsg = 'Enter your app password.'; forceRender(); return; } API.url = url; API.tok = pw; try { await loadAll(); LS.set('tok', pw); LS.set('api', url); S.loginMsg = ''; forceRender(); flush(); } catch (e) { API.tok = ''; S.loginMsg = e.code === 'auth' ? 'Wrong password.' : e.code === 'offline' ? "Can't reach the server. Check the address." : 'Server error. Check the GitHub Actions log.'; forceRender(); } },
-  logout() { logout(''); },
+  async login() { const pw = $('#lgPw').value; const url = (($('#lgApi') && $('#lgApi').value) || API.url || CFG.api || '').trim().replace(/\/$/, ''); if (!pw || !url) { S.loginMsg = 'Enter the app password.'; forceRender(); return; } API.url = url; API.tok = pw; try { await claimOwner(); await loadAll(); LS.set('api', url); S.loginMsg = ''; forceRender(); flush(); } catch (e) { API.tok = ''; S.loginMsg = e.code === 'auth' ? 'Wrong password.' : e.code === 'offline' ? "Can't reach the server. Check the address." : 'Server error. Check the GitHub Actions log.'; forceRender(); } },
+  async signup() {
+    const inv = ($('#wInv').value || '').trim(); S.wel = { ...(S.wel || {}), inv, err1: '', err2: '' }; if (!inv) { S.wel.err1 = 'Enter the invite code you were sent.'; forceRender(); return; }
+    API.url = API.url || CFG.api || ''; S.wel.busy = 1; forceRender();
+    try { const r = await fetch(API.url + '/api/signup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ invite: inv }) }); const j = await r.json().catch(() => ({}));
+      if (!r.ok) { S.wel.err1 = j.error || 'Something went wrong. Try again.'; S.wel.busy = 0; forceRender(); return; }
+      API.tok = j.code; LS.set('tok', j.code); LS.set('api', API.url); S.me = { owner: false }; LS.set('me', S.me); S.showCodeAfter = j.code; LS.set('showCode', ''); LS.set('sudraft', null); S.wel = null; S.loginMsg = '';
+      S.set = P.fillSettings({}); startSetup(false); forceRender(); scrollTo(0, 0);
+    } catch (e) { S.wel.err1 = "Can't reach the Grind server. Check your connection."; S.wel.busy = 0; forceRender(); }
+  },
+  async restore() {
+    const raw = $('#wCode').value; const c = normCode(raw); S.wel = { ...(S.wel || {}), code: raw, err1: '', err2: '' }; if (!c) { S.wel.err2 = 'Codes look like GRIND-7K4P-2XQM.'; forceRender(); return; }
+    API.url = API.url || CFG.api || ''; API.tok = c; S.wel.busy = 2; forceRender();
+    try { await loadAll(); await loadMe(); LS.set('tok', c); LS.set('api', API.url); S.wel = null; S.loginMsg = ''; S.tab = 'today'; forceRender(); flush(); }
+    catch (e) { API.tok = ''; S.wel.busy = 0; S.wel.err2 = e.code === 'auth' ? 'No plan found for that code. Check it and try again.' : e.status === 429 ? 'Too many tries. Wait an hour, then try again.' : "Can't reach the Grind server. Check your connection."; forceRender(); }
+  },
+  copycode() { const c = S.showCode || normCode(API.tok); const done = () => { S.copied = true; forceRender(); setTimeout(() => { S.copied = false; forceRender(); }, 1800); }; try { navigator.clipboard.writeText(c).then(done, () => { S.codeShown = true; forceRender(); }); } catch (e) { S.codeShown = true; forceRender(); } },
+  codeok() { S.showCode = ''; LS.set('showCode', ''); S.tab = 'today'; forceRender(); scrollTo(0, 0); },
+  codeshow() { S.codeShown = !S.codeShown; forceRender(); },
+  async invsave() { const v = ($('#invTxt').value || '').trim(); try { const r = await api('/api/invite', { method: 'PUT', body: JSON.stringify({ invite: v }) }); S.invite = r.invite; S.me.invite = r.invite; LS.set('me', S.me); toast(r.invite ? 'Invite code saved.' : 'Sign-ups closed.', r.invite ? 'New people need ' + r.invite + ' to sign up.' : 'Nobody new can sign up until you set a code.', ''); forceRender(); } catch (e) { toast('Not saved.', e.msg || errMsg(e), ''); } },
+  invcopy() { const inv = S.invite ?? (S.me && S.me.invite); if (!inv) { toast('No invite code yet.', 'Set one first, then copy the message.', ''); return; } const link = location.origin + location.pathname; const t = `Try Grind, my workout and nutrition app: ${link}\nTap "Start my plan" and use invite code ${inv}. On iPhone, add it to your Home Screen first (Share → Add to Home Screen) so notifications work.`; navigator.clipboard.writeText(t).then(() => toast('Copied.', 'Paste it in a text to your friends.', ''), () => toast('Copy blocked.', t, '')); },
+  logout() { if (!S.confirmOut) { S.confirmOut = true; forceRender(); setTimeout(() => { S.confirmOut = false; forceRender(); }, 6000); return; } logout(''); },
+  redo() { startSetup(true); forceRender(); scrollTo(0, 0); },
+  habit(el) { const d = day(S.cur); d.habits = d.habits || {}; d.habits[el.dataset.v] = !d.habits[el.dataset.v]; saveDay(S.cur); forceRender(); },
+  suppadd() { S.set.supps.push({ id: 'p' + uid(), name: '', time: '20:00', on: true }); saveSet(); forceRender(); },
+  supprm(el) { S.set.supps.splice(+el.dataset.i, 1); saveSet(); forceRender(); },
+  // setup wizard
+  ...Object.fromEntries(Object.keys(SUP.SU).map(k => [k, el => { SUP.SU[k](S.su, el); S.su.err = ''; saveDraft(); forceRender(); if (k === 'sujump') scrollTo(0, 0); }])),
+  sunext() { const st = SUP.stepsFor(S.su.draft)[S.su.step]; S.su.err = SUP.check(st, S.su.draft); if (!S.su.err) S.su.step++; saveDraft(); forceRender(); if (!S.su.err) scrollTo(0, 0); },
+  suprev() { S.su.step = Math.max(0, S.su.step - 1); S.su.err = ''; saveDraft(); forceRender(); scrollTo(0, 0); },
+  sucancel() { S.su = null; forceRender(); },
+  sufinish() {
+    const first = !S.set.setupDone; const patch = SUP.buildSettings(S.su.draft, today(), Intl.DateTimeFormat().resolvedOptions().timeZone); patch.joined = S.set.joined || today();
+    // First time: start from clean defaults (none of the owner's study schedule or supplements). Redo: keep reminders, rest times, swaps, supplements.
+    S.set = P.fillSettings(first ? { ...patch, study: [], supps: [], feDate: '', meals: [] } : { ...S.set, ...patch });
+    saveSet(); S.su = null; LS.set('sudraft', null);
+    if (first) { S.showCode = S.showCodeAfter || normCode(API.tok); LS.set('showCode', S.showCode); } else toast('Plan updated.', 'Your program and targets are rebuilt. Your logs are untouched.', '');
+    S.tab = 'today'; forceRender(); scrollTo(0, 0);
+  },
   tab(el) { S.tab = el.dataset.v; LS.set('tab', S.tab); forceRender(); scrollTo(0, 0); },
   day(el) { S.cur = addD(S.cur, +el.dataset.v); forceRender(); },
   goto(el) { S.cur = el.dataset.v; forceRender(); },
@@ -475,7 +557,7 @@ const A = {
   async repai() {
     const R = S.rep; if (!R || R.busy) return; R.busy = true; R.err = ''; renderSheet();
     const L = liftSes(S.cur, R.s, false), e = L.ex[R.i], others = L.ex.map(x => x.n).filter(n => n !== e.n);
-    const prompt = `Suggest 3 swaps for "${e.n}" in today's lifting session. Same main muscles and movement pattern, ${e.c ? 'a compound lift' : 'an isolation or accessory move'}, ${e.lo != null ? `good for ${e.lo}-${e.hi} ${e.sec ? 'seconds' : 'reps'}, ` : ''}doable in a commercial gym (Crunch Fitness) when the usual equipment is taken. Don't repeat anything already in the session: ${others.join(', ') || 'none'}.${R.sug.length ? ' Also avoid: ' + R.sug.map(x => x.n).join(', ') + '.' : ''}
+    const prompt = `Suggest 3 swaps for "${e.n}" in today's lifting session. Same main muscles and movement pattern, ${e.c ? 'a compound lift' : 'an isolation or accessory move'}, ${e.lo != null ? `good for ${e.lo}-${e.hi} ${e.sec ? 'seconds' : 'reps'}, ` : ''}doable ${gymTxt()} when the usual equipment is taken. Don't repeat anything already in the session: ${others.join(', ') || 'none'}.${R.sug.length ? ' Also avoid: ' + R.sug.map(x => x.n).join(', ') + '.' : ''}
 Reply with ONLY JSON: [{"n": "exercise name, under 5 words", "why": "under 10 words on why it fits"}]`;
     try { const r = await ai(prompt, { json: true }); const list = (Array.isArray(r) ? r : r && r.suggestions || []).filter(x => x && x.n).slice(0, 3).map(x => ({ n: String(x.n).slice(0, 60), why: String(x.why || '').slice(0, 90) })); if (!list.length) throw { code: 'invalid_json' }; if (S.rep === R) R.sug = list; }
     catch (err) { if (S.rep === R) R.err = errMsg(err); }
@@ -496,7 +578,7 @@ Reply with ONLY JSON: [{"n": "exercise name, under 5 words", "why": "under 10 wo
   cskip(el) { const d = day(S.cur); d.cardio = d.cardio || {}; d.cardio[el.dataset.s] = { st: 'skipped', done: false }; saveDay(S.cur); forceRender(); },
   xcardio() { const d = day(S.cur); d.cardio = d.cardio || {}; d.cardio['x' + uid()] = { type: 'Incline walk', done: true, st: 'done' }; saveDay(S.cur); forceRender(); },
   rmx(el) { delete day(S.cur).cardio[el.dataset.s]; saveDay(S.cur); forceRender(); },
-  meal(el) { const m = MEALS.find(x => x.id === el.dataset.v); const L = lib(); const d = day(S.cur); d.food = d.food || []; for (const [id, amt] of m.items) if (L[id]) { const e = entryFrom(L[id], amt, m.id); e.tpl = m.id; d.food.push(e); } saveDay(S.cur); forceRender(); },
+  meal(el) { const m = myMeals().find(x => x.id === el.dataset.v); const L = lib(); const d = day(S.cur); d.food = d.food || []; for (const [id, amt] of m.items) if (L[id]) { const e = entryFrom(L[id], amt, m.id); e.tpl = m.id; d.food.push(e); } saveDay(S.cur); forceRender(); },
   fdel(el) { const d = day(S.cur); d.food = (d.food || []).filter(e => e.id !== el.dataset.id); markDel(S.cur, el.dataset.id); saveDay(S.cur); forceRender(); },
   copyprev() { const p = S.days[addD(S.cur, -1)]; if (!p || !(p.food || []).length) { toast('Nothing to copy.', 'Yesterday has no food logged.', ''); return; } const d = day(S.cur); d.food = (d.food || []).concat(p.food.map(e => ({ ...clone(e), id: uid(), t: Date.now() }))); saveDay(S.cur); forceRender(); },
   addfood() { const f = lib()[$('#afId').value]; const amt = num($('#afAmt').value); if (!f || !amt) { toast('Amount?', 'Enter how much, in ' + (f ? f.unit : 'the unit') + '.', ''); return; } const d = day(S.cur); (d.food = d.food || []).push(entryFrom(f, amt, $('#afMeal').value)); saveDay(S.cur); forceRender(); },
@@ -521,7 +603,7 @@ Reply with ONLY JSON: [{"n": "exercise name, under 5 words", "why": "under 10 wo
   ai() { askAI(); }, aisave() { aiSave(); }, aiclear() { S.ai = null; forceRender(); },
   review() { writeReview(); },
   testroast() { toast('Push A in 30.', P.ROAST[S.set.roast][Math.floor(Math.random() * 10)], 'roast'); },
-  async freshroast() { if (S.busy) return; S.busy = true; forceRender(); try { const t = await ai(`Write ONE short, mean, funny gym roast (max 20 words) to get a 24-year-old guy off the couch and to the gym in 30 minutes. Roast his excuses and effort, never his body or weight. Level: ${S.set.roast}. No hashtags, no emoji, no quotes. Reply with only the line.`); toast('Fresh roast.', t.trim(), 'roast'); } catch (e) { toast('No roast.', errMsg(e), ''); } S.busy = false; forceRender(); },
+  async freshroast() { if (S.busy) return; S.busy = true; forceRender(); try { const t = await ai(`Write ONE short, mean, funny gym roast (max 20 words) to get ${S.set.prof ? S.set.prof.name : 'a 24-year-old guy'} off the couch and to the gym in 30 minutes. Roast their excuses and effort, never their body or weight. Level: ${S.set.roast}. No hashtags, no emoji, no quotes. Reply with only the line.`); toast('Fresh roast.', t.trim(), 'roast'); } catch (e) { toast('No roast.', errMsg(e), ''); } S.busy = false; forceRender(); },
   export() { const txt = JSON.stringify({ app: 'grind', v: 1, at: new Date().toISOString(), set: S.set, days: S.days, foods: S.foods }); navigator.clipboard.writeText(txt).then(() => toast('Copied.', 'Paste it somewhere safe (Notes, email to yourself).', ''), () => toast('Copy blocked.', 'Your browser blocked the clipboard here.', '')); },
   import() { const out = $('#impOut'); let o; try { o = JSON.parse($('#impTxt').value); } catch (e) { out.textContent = "That isn't a valid backup."; return; } if (!o || o.app !== 'grind' || typeof o.days !== 'object') { out.textContent = "That isn't a Grind backup."; return; } const n = Object.keys(o.days).length, nf = Object.keys(o.foods || {}).length; out.innerHTML = `<p>${n} days and ${nf} saved foods. Days in the backup replace the same days here; everything else stays.</p><button class="btn pri" data-a="importgo">Restore</button>`; S.imp = o; },
   importgo() { const o = S.imp; if (!o) return; for (const d in o.days) { S.days[d] = o.days[d]; saveDay(d); } for (const id in (o.foods || {})) saveFood(o.foods[id]); if (o.set) { S.set = P.fillSettings({ ...o.set, model: S.set.model, autoInbox: S.set.autoInbox, tz: S.set.tz }); saveSet(); } S.imp = null; toast('Restored.', 'Backup loaded and syncing to your server.', ''); forceRender(); }
@@ -554,8 +636,8 @@ document.addEventListener('change', e => { if (e.target.id === 'repPerm' && S.re
   if (el.id === 'aiImg') { S.aiImg = el.files && el.files[0] || null; const n = $('#imgName'); if (n) n.textContent = S.aiImg ? S.aiImg.name : ''; }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'repTxt') A.repgo(e.target); if (e.key === 'Escape' && S.rep) A.repclose(); });
-document.addEventListener('input', e => { if (e.target.id === 'repTxt' && S.rep) S.rep.txt = e.target.value; if (e.target.id === 'aiTxt') S.aiDraft = e.target.value; if (e.target.id === 'ibNote') S.ibNote = e.target.value; });
-document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'lgPw') A.login(); });
+document.addEventListener('input', e => { if (e.target.dataset && e.target.dataset.su && S.su) { SUP.setPath(S.su.draft, e.target.dataset.su, e.target.value); saveDraft(); return; } if (e.target.id === 'repTxt' && S.rep) S.rep.txt = e.target.value; if (e.target.id === 'aiTxt') S.aiDraft = e.target.value; if (e.target.id === 'ibNote') S.ibNote = e.target.value; });
+document.addEventListener('keydown', e => { if (e.key !== 'Enter') return; if (e.target.id === 'lgPw') A.login(); if (e.target.id === 'wCode') A.restore(); if (e.target.id === 'wInv') A.signup(); });
 document.addEventListener('pointerdown', () => { S.ptr = true; }, true);
 const ptrUp = () => setTimeout(() => { S.ptr = false; if (S.dirtyRender && !inputFocused()) forceRender(); }, 60);
 document.addEventListener('pointerup', ptrUp, true); document.addEventListener('pointercancel', ptrUp, true);
@@ -576,19 +658,19 @@ async function askAI() {
   const txt = (($('#aiTxt') && $('#aiTxt').value) || S.aiDraft || '').trim(); S.aiDraft = txt; const img = S.aiImg; if (!txt && !img) return;
   const d = S.cur; const t = totals(d); const T = S.set.tg; S.busy = true; S.ai = { wait: true }; forceRender();
   const image = img ? await shrink(img) : null;
-  const prompt = `You are the food and habit logger inside a personal fitness app for David (24, male, ~175 lb, cutting on ${T.kcal} kcal / ${T.p} g protein, lifts 6 days a week). Tone: blunt, funny gym buddy, a little mean, never about his body. Keep reply to 1-3 short sentences.
+  const prompt = `You are the food and habit logger inside a personal fitness app for ${aboutMe()}. Tone: blunt, funny gym buddy, a little mean, never about their body. Keep reply to 1-3 short sentences.
 Date being logged: ${d} (${DOW[pd(d).getDay()]}). Time now: ${new Date().toTimeString().slice(0, 5)}.
 So far that day: ${Math.round(t.kcal)} kcal, ${Math.round(t.p)} g protein, ${f1(water(d))} oz water.
-His saved foods (prefer these numbers when they match):
+Their saved foods (prefer these numbers when they match):
 ${libText()}
 Last 7 days for context:
 ${weekSummary(d)}
 
-His message: """${txt || '(photo only)'}"""${image ? '\nA photo is attached: identify each food and estimate portions. Say in the reply that portions are estimates.' : ''}
+Their message: """${txt || '(photo only)'}"""${image ? '\nA photo is attached: identify each food and estimate portions. Say in the reply that portions are estimates.' : ''}
 
 Reply with ONLY a JSON object:
 {"reply": string, "foods": [{"name": string, "meal": "lunch"|"pre"|"dinner"|"snack"|"other", "amt": number, "unit": string, "kcal": number, "p": number, "c": number, "f": number, "fib": number|null, "conf": "high"|"med"|"low"}], "water_oz": number|null, "weight_lb": number|null, "steps": number|null, "sleep": {"bed":"HH:MM","wake":"HH:MM"}|null}
-Rules: foods numbers are TOTALS for the amount eaten. Use null for anything unknown, never a made-up 0. Only include things he says he ate/drank/did; questions get an answer in "reply" and empty lists. Drinks with calories go in foods AND (if a drink) water_oz. If portions are unclear, assume a typical portion and set conf "low".`;
+Rules: foods numbers are TOTALS for the amount eaten. Use null for anything unknown, never a made-up 0. Only include things they say they ate/drank/did; questions get an answer in "reply" and empty lists. Drinks with calories go in foods AND (if a drink) water_oz. If portions are unclear, assume a typical portion and set conf "low".`;
   try { const r = await ai(prompt, { json: true, image }); if (!r || typeof r !== 'object') throw { code: 'invalid_json' }; r.foods = Array.isArray(r.foods) ? r.foods.filter(f => f && f.name) : []; S.ai = { res: r }; S.aiDraft = ''; S.aiImg = null; } catch (e) { S.ai = { err: errMsg(e) }; }
   S.busy = false; forceRender();
 }
@@ -602,8 +684,10 @@ function aiSave() {
 }
 async function writeReview() {
   if (S.busy) return; S.busy = true; forceRender(); $('#revOut').textContent = 'Thinking…'; const T = S.set.tg; const end = S.cur;
-  const prompt = `Write David's Sunday fitness review. He's 24, cutting at ${T.kcal} kcal / ${T.p} g protein, push-pull-legs 6 days with cardio doubles. Be direct and a little mean but useful. Plain text, no markdown symbols, under 220 words, these sections with short labels: What went well / What slipped / Numbers / One change to consider.
-His plan's adjustment rules (follow exactly): aim to lose 0.5–1.25 lb/week after week 1. If waist is shrinking and lifts are steady, don't change anything because the scale stalled. If weight AND waist are both flat after two consistent weeks, suggest EITHER cutting 150 kcal/day OR adding 20–30 min of walking per week, not both. If losing more than ~1.5 lb/week or strength/recovery keep dropping, suggest adding 150–200 kcal/day, mostly carbs. If logs are too sparse to judge, say what's missing instead of suggesting a change. Never change targets yourself; it's only a suggestion he approves. Rest days are not failures. Don't diagnose anything.
+  const goal = S.set.prof ? S.set.prof.goal : 'lose';
+  const rules = { lose: 'aim to lose 0.5–1.25 lb/week after week 1. If waist is shrinking and lifts are steady, don\'t change anything because the scale stalled. If weight AND waist are both flat after two consistent weeks, suggest EITHER cutting 150 kcal/day OR adding 20–30 min of walking per week, not both. If losing more than ~1.5 lb/week or strength/recovery keep dropping, suggest adding 150–200 kcal/day, mostly carbs.', muscle: 'aim to gain about 0.25–0.5 lb/week. If weight is flat for two consistent weeks and lifts are stalling, suggest adding 150 kcal/day. If gaining over 1 lb/week, suggest dropping 150 kcal/day.', recomp: 'weight should stay roughly flat while waist slowly drops and lifts go up. Only suggest a change after two consistent weeks where lifts stall or waist rises.', strength: 'the main signal is the top sets on the big lifts. If they stall for two weeks with good sleep and protein, suggest a small calorie bump or an extra rest day, not both.', health: 'consistency is the goal. Point out the habit that slipped most and one easy way to fix it.' }[goal] || '';
+  const prompt = `Write the weekly fitness review for ${aboutMe()}. Be direct and a little mean but useful. Plain text, no markdown symbols, under 220 words, these sections with short labels: What went well / What slipped / Numbers / One change to consider.
+Their plan's adjustment rules (follow exactly): ${rules} If logs are too sparse to judge, say what's missing instead of suggesting a change. Never change targets yourself; it's only a suggestion they approve. Rest days are not failures. Don't diagnose anything.
 This week:
 ${weekSummary(end)}
 Previous week:
@@ -613,11 +697,14 @@ ${weekSummary(addD(end, -7))}`;
 }
 
 /* ---------- boot ---------- */
+async function loadMe() { const m = await api('/api/me'); S.me = { owner: !!m.owner, invite: m.invite }; LS.set('me', S.me); }
+// The owner signing in with the original app password gets their safe code once; after that the phone uses the code.
+async function claimOwner() { if (normCode(API.tok)) return; const r = await api('/api/claim', { method: 'POST' }); API.tok = r.code; LS.set('tok', r.code); S.showCode = r.code; LS.set('showCode', r.code); await loadMe(); }
 function loadCache() { const c = LS.get('cache'); if (c) { if (c.set) S.set = c.set; if (c.days) S.days = c.days; if (c.foods) S.foods = c.foods; if (c.inbox) S.inbox = c.inbox; if (c.since) S.since = c.since; } settings(); }
 async function boot() {
   loadCache(); forceRender(); runTimer(); setInterval(tick, 30000); setTimeout(tick, 1500);
   if ('serviceWorker' in navigator) { navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { }); document.addEventListener('visibilitychange', () => { if (!document.hidden) navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => { }); }); }
-  if (API.tok && API.url) { try { await loadAll(); } catch (e) { if (e.code === 'auth') logout('Sign in again.'); else { S.online = false; status(); } } flush(); }
+  if (API.tok && API.url) { try { await claimOwner(); await loadAll(); loadMe().then(forceRender).catch(() => { }); } catch (e) { if (e.code === 'auth') logout("That safe code doesn't work anymore.", true); else { S.online = false; status(); } } flush(); }
   setInterval(() => { pull(); }, 30000);
 }
 boot();
