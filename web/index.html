@@ -94,6 +94,14 @@ label.f{display:grid;gap:4px;font-size:14px;font-weight:600}
 .exh{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
 .exh .nm{font:700 20px/1.15 'Barlow Condensed',sans-serif}
 .sets{display:grid;gap:6px;margin-top:8px}
+.warm{border-top:1px solid var(--line);margin-top:8px;padding:10px 0 4px}
+.warm summary{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;cursor:pointer;list-style:none;padding:4px 0}
+.warm summary::-webkit-details-marker{display:none}
+.warm summary::before{content:'▸';color:var(--mute)}.warm[open] summary::before{content:'▾'}
+.warm .nm{font:700 20px/1.15 'Barlow Condensed',sans-serif}
+.wu{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.wu:first-of-type{border-top:0}
+.wu.done b{text-decoration:line-through;color:var(--mute)}
 .set{display:grid;grid-template-columns:30px minmax(0,1.25fr) minmax(0,1fr) minmax(0,.8fr) 48px;gap:6px;align-items:center}
 .set.hd{font-size:12px;color:var(--mute);font-weight:600}
 .set .no{font:700 17px 'Barlow Condensed',sans-serif;text-align:center}

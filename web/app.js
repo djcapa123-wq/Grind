@@ -355,6 +355,7 @@ function vTrain(d) {
 function liftCard(d, s) {
   const L = liftSes(d, s.id, false); const st = sesStatus(d, s); const [c, l] = ST[st]; let done = 0, all = 0; L.ex.forEach(e => e.sets.forEach(x => { all++; if (x.done) done++; }));
   let h = `<section class="card" id="s-${s.id}"><div class="row"><h3 style="margin:0">${esc(s.name)} lift · ${esc(t12(s.time))}</h3><span class="chip ${c} sp">${l}</span></div><div class="tiny mute" style="margin:4px 0">${done} of ${all} sets done${L.start ? ' · started ' + new Date(L.start).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : ''}${L.end && L.start ? ' · ' + Math.round((L.end - L.start) / 60000) + ' min' : ''}</div>`;
+  h += warmBlock(L, s);
   L.ex.forEach((e, i) => {
     const sg = suggest(e, d); const rng = e.sec ? `${e.lo}–${e.hi} s` : `${e.lo}–${e.hi} reps`; const plan = e.sets.filter(x => !x.x).length;
     h += `<div class="ex"><div class="exh"><span class="nm">${esc(e.n)}</span><button class="chip edc${e.x ? ' acc' : ''}" data-a="edopen" data-s="${s.id}" data-i="${i}" aria-label="Edit sets and reps">${e.x ? 'Extra · ' + e.sets.length + ' × ' + (e.lo != null ? esc(rng) : '—') : `${plan} × ${e.lo != null ? esc(rng) : '—'}${e.side ? ' per side' : ''}`} ✎</button><span class="tiny mute">rest ${mmss(restFor(e))}</span></div>`;
@@ -377,6 +378,14 @@ function liftCard(d, s) {
   h += `<div class="ex"><div class="row"><input type="text" id="nx-${s.id}" placeholder="Add an exercise (e.g. Cable fly)" style="flex:1"><button class="btn" data-a="addex" data-s="${s.id}">+ Add</button></div><button class="btn" style="width:100%;margin-top:8px" data-a="axopen" data-s="${s.id}">✦ AI suggest an exercise</button></div>
  <div class="row" style="margin-top:4px">${L.st === 'done' ? `<button class="btn" data-a="reopen" data-s="${s.id}">Reopen</button>` : `<button class="btn pri" data-a="finish" data-s="${s.id}">Finish workout</button><button class="btn ghost" data-a="skip" data-s="${s.id}">Skip today</button>`}</div></section>`;
   return h;
+}
+// Stretch & warm-up checklist at the top of each lift. Open until it's all ticked (or the lift is finished).
+function warmBlock(L, s) {
+  const W = L.warm || {}, SL = P.stretchFor(s.name), n = SL.filter((_, k) => W[k]).length, all = n === SL.length;
+  return `<details class="warm"${all || L.st === 'done' ? '' : ' open'}><summary><span class="nm">Stretch &amp; warm-up</span><span class="chip ${all ? 'ok' : ''}">${all ? 'Done' : n + ' of ' + SL.length}</span><span class="tiny mute">about 10 min</span></summary>`
+    + SL.map(([nm, dose, tip], k) => `<div class="wu${W[k] ? ' done' : ''}"><div style="flex:1;min-width:0"><div class="small"><b>${esc(nm)}</b> <span class="mute">· ${esc(dose)}</span></div>${tip ? `<div class="tiny mute">${esc(tip)}</div>` : ''}</div><button class="chk${W[k] ? ' on' : ''}" data-a="warm" data-s="${s.id}" data-k="${k}" aria-label="Mark ${esc(nm)} done" aria-pressed="${!!W[k]}">✓</button></div>`).join('')
+    + `<p class="tiny mute" style="margin:8px 0">Keep it moving, no long holds. Then do 1–2 light warm-up sets on your first big lift before the working sets.</p>`
+    + (all ? '' : `<button class="btn sm" data-a="warmall" data-s="${s.id}">Mark all done</button>`) + `</details>`;
 }
 function studyCard(d, s) {
   const X = (S.days[d]?.study || {})[s.id] || {}; const st = sesStatus(d, s); const [c, l] = ST[st];
@@ -606,6 +615,8 @@ const A = {
   supp(el) { const d = day(S.cur); d.supps = d.supps || {}; const v = el.dataset.s; d.supps[el.dataset.v] = d.supps[el.dataset.v] === v ? null : v; saveDay(S.cur); forceRender(); },
   check(el) { const d = day(S.cur); d.check = d.check || {}; const k = el.dataset.k, v = +el.dataset.v; d.check[k] = d.check[k] === v ? null : v; saveDay(S.cur); forceRender(); },
   setdone(el) { const { s, i, j } = el.dataset; const L = liftMut(S.cur, s); const e = L.ex[i], x = e.sets[j]; if (!x.done && num(x.r) == null) { toast('Reps first.', 'Enter what you actually did, then tick it.', ''); return; } x.done = !x.done; saveDay(S.cur); if (x.done && S.cur === today()) startTimer(restFor(e), e.n); forceRender(); },
+  warm(el) { const { s, k } = el.dataset; const L = liftMut(S.cur, s); const W = L.warm || (L.warm = {}); if (W[k]) delete W[k]; else W[k] = 1; saveDay(S.cur); forceRender(); },
+  warmall(el) { const { s } = el.dataset; const L = liftMut(S.cur, s); const ses = planFor(S.cur).ses.find(x => x.id === s) || {}; L.warm = {}; P.stretchFor(ses.name).forEach((_, k) => { L.warm[k] = 1; }); saveDay(S.cur); forceRender(); },
   // Drop set: same set, lighter weight, straight to failure. Starts ~20% lighter than the weight before it.
   dropadd(el) { const { s, i, j } = el.dataset; const x = liftMut(S.cur, s).ex[i].sets[j]; const ds = x.drops || (x.drops = []); const prev = num((ds[ds.length - 1] || x).w); ds.push({ w: prev ? Math.max(5, Math.round(prev * 0.8 / 5) * 5) : '', r: '' }); saveDay(S.cur); forceRender(); },
   droprm(el) { const { s, i, j, d } = el.dataset; const x = liftMut(S.cur, s).ex[i].sets[j]; (x.drops || []).splice(+d, 1); if (x.drops && !x.drops.length) delete x.drops; saveDay(S.cur); forceRender(); },

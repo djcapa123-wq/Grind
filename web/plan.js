@@ -32,6 +32,38 @@ export const DAYS = {
     ['Leg press', 4, 10, 15, { c: 1 }], ['Hip thrust machine', 3, 8, 12, { c: 1 }], ['Lying leg curl', 3, 10, 15], ['Leg extension', 3, 12, 15], ['Seated calf raise', 4, 12, 20], ['Side plank', 3, 30, 45, { side: 1, sec: 1 }]] },
   0: { title: 'Rest day', ses: [], ex: [] }
 };
+// Stretch & warm-up shown at the top of every lift, matched to the day. [name, dose, tip]. Dynamic moves, short holds only.
+const WU_CARDIO = ['Easy bike or incline walk', '5 min', 'Just get warm. Light sweat, not tired.'];
+const WU = {
+  circles: ['Arm circles', '10 forward, 10 back', 'Start small, finish big.'],
+  apart: ['Band pull-aparts', '15 reps', 'Arms straight, squeeze the shoulder blades together.'],
+  pass: ['Band or PVC pass-throughs', '10 reps', 'Wide grip, arms straight, slow over the head and back.'],
+  pec: ['Doorway pec stretch', '20 s each side', 'Elbow at shoulder height, lean in gently.'],
+  scap: ['Scap push-ups', '10 reps', 'Arms locked. Only the shoulder blades move.'],
+  catcow: ['Cat-cow', '8 reps', 'Slow. Round all the way up, then arch all the way down.'],
+  book: ['Thoracic open books', '6 each side', 'Lie on your side, knees stacked, open the top arm to the floor behind you.'],
+  lat: ['Lat stretch on a rack', '20 s each side', 'Hold an upright, sit your hips back and away.'],
+  hang: ['Dead hang', '20–30 s', 'Relax and let the shoulders open up.'],
+  swingF: ['Leg swings, front to back', '10 each leg', 'Hold the rack, swing loose and controlled.'],
+  swingS: ['Leg swings, side to side', '10 each leg', ''],
+  hipflex: ['Kneeling hip flexor stretch', '20 s each side', 'Squeeze the glute on the down leg.'],
+  ninety: ['90/90 hip switches', '6 each side', 'Sit tall and rotate both knees side to side.'],
+  ankle: ['Ankle rocks', '10 each side', 'Half-kneeling, drive the knee past the toes, heel down.'],
+  squat: ['Bodyweight squats', '10 reps', 'Pause 2 s at the bottom.'],
+  bridge: ['Glute bridges', '10 reps', 'Squeeze 1 s at the top.']
+};
+export const STRETCH = {
+  push: [WU_CARDIO, WU.circles, WU.apart, WU.pass, WU.pec, WU.scap],
+  pull: [['Rower or easy bike', '5 min', 'Just get warm. Light sweat, not tired.'], WU.circles, WU.catcow, WU.book, WU.lat, WU.hang, WU.apart],
+  legs: [['Easy bike', '5 min', 'Just get warm. Light sweat, not tired.'], WU.swingF, WU.swingS, WU.hipflex, WU.ninety, WU.ankle, WU.squat, WU.bridge],
+  upper: [['Rower or easy bike', '5 min', 'Just get warm. Light sweat, not tired.'], WU.circles, WU.apart, WU.pass, WU.book, WU.pec, WU.scap],
+  full: [WU_CARDIO, WU.circles, WU.catcow, WU.swingF, WU.hipflex, WU.pass, WU.squat]
+};
+export function stretchFor(title) {
+  const t = String(title || '').toLowerCase();
+  const k = /push|chest|shoulder/.test(t) ? 'push' : /pull|back/.test(t) ? 'pull' : /leg|lower|glute/.test(t) ? 'legs' : /upper|arm/.test(t) ? 'upper' : 'full';
+  return STRETCH[k];
+}
 export const CARDIO = { int: { wk: [6, 8, 10, 10, 0] }, easy: { wk: [25, 30, 30, 30, 20] }, walk: { wk: [30, 35, 40, 45, 25] } };
 export const CTYPES = ['Bike', 'Rower', 'Incline walk', 'Treadmill run', 'Outdoor run', 'Walk', 'StairMaster', 'Elliptical', 'Swim', 'Other'];
 
