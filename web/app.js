@@ -136,7 +136,34 @@ function syncTimer() { if (!pushOn() || !API.tok) return; const ms = tEnd - Date
 function runTimer() { clearInterval(tInt); const el = $('#timer'); if (!tEnd) { el.style.display = 'none'; return; } el.style.display = 'block'; const up = () => { const left = Math.round((tEnd - Date.now()) / 1000); if (left <= 0) { el.classList.add('done'); $('#clk').textContent = 'Go'; if (left < -1 && left > -3) { try { navigator.vibrate && navigator.vibrate([200, 100, 200]); } catch (e) { } } if (left < -60) { tEnd = 0; LS.set('timer', 0); el.style.display = 'none'; el.classList.remove('done'); clearInterval(tInt); } } else { el.classList.remove('done'); $('#clk').textContent = Math.floor(left / 60) + ':' + pad(left % 60); } }; up(); tInt = setInterval(up, 500); }
 
 /* ---------- replace-an-exercise sheet ---------- */
+function renderEdit() {
+  const el = $('#sheet'); const E = S.ed; const u = E.sec ? 'Seconds' : 'Reps';
+  el.innerHTML = `<div class="sh-in" role="dialog" aria-modal="true" aria-labelledby="shT"><div class="row"><h3 id="shT" style="margin:0">Edit ${esc(E.name)}</h3><button class="x sp" data-a="edclose" aria-label="Close">×</button></div>
+  <label class="f" style="margin-top:12px">Sets</label><div class="row step"><button class="btn" data-a="edstep" data-v="-1" aria-label="One less set">−</button><input type="number" inputmode="numeric" id="edSets" value="${E.sets}" min="${E.min}" max="12" style="text-align:center;flex:1"><button class="btn" data-a="edstep" data-v="1" aria-label="One more set">+</button></div>
+  ${E.min > 1 ? `<p class="tiny mute" style="margin:4px 0 0">You've finished ${E.min}, so it can't go lower than that.</p>` : ''}
+  <div class="grid2" style="margin-top:10px"><label class="f">${u} from<input type="number" inputmode="numeric" id="edLo" value="${esc(E.lo ?? '')}" placeholder="e.g. 8"></label><label class="f">${u} to<input type="number" inputmode="numeric" id="edHi" value="${esc(E.hi ?? '')}" placeholder="e.g. 10"></label></div>
+  ${E.key ? `<label class="row small" style="margin-top:14px"><input type="checkbox" id="edPerm" ${E.perm ? 'checked' : ''} style="width:22px;height:22px;min-height:0"> Keep it for future workouts too</label>
+  <p class="tiny mute" style="margin:4px 0 0">Off: just today. On: every time ${esc(E.key)} comes up (deload weeks still trim the sets). Undo in Settings.</p>` : ''}
+  <button class="btn pri" style="width:100%;margin-top:14px" data-a="edgo">Save</button></div>`;
+  el.hidden = false; document.body.style.overflow = 'hidden';
+}
+function doEdit() {
+  const E = S.ed; if (!E) return; const n = v => { const x = parseInt(v, 10); return Number.isFinite(x) && x > 0 ? x : null; };
+  const N = Math.min(12, Math.max(E.min, 1, n($('#edSets').value) || E.sets)); let lo = n($('#edLo').value), hi = n($('#edHi').value);
+  if (lo == null) lo = hi; if (hi == null) hi = lo; if (lo != null && lo > hi) [lo, hi] = [hi, lo];
+  const perm = !!($('#edPerm') && $('#edPerm').checked);
+  const L = liftMut(S.cur, E.s); const e = L.ex[E.i]; const mine = x => e.x ? true : !x.x;
+  const lw = [...e.sets].reverse().find(x => x.w !== '' && x.w != null)?.w ?? '';
+  let cnt = e.sets.filter(mine).length;
+  while (cnt < N) { const k = e.x ? e.sets.length : (e.sets.findIndex(x => x.x) + 1 || e.sets.length + 1) - 1; e.sets.splice(k, 0, { w: e.sec ? '' : lw, r: '', rir: '', done: false, ...(e.x ? { x: 1 } : {}) }); cnt++; }
+  while (cnt > N) { let k = -1; e.sets.forEach((x, j) => { if (mine(x) && !x.done) k = j; }); if (k < 0) break; e.sets.splice(k, 1); cnt--; }
+  e.lo = lo; e.hi = hi;
+  if (perm && E.key) { S.set.scheme = S.set.scheme || {}; S.set.scheme[E.key] = { s: N, lo, hi }; saveSet(); }
+  saveDay(S.cur); S.ed = null; renderSheet(); forceRender();
+  toast('Updated.', `${e.n}: ${N} × ${lo != null ? lo + (hi !== lo ? '–' + hi : '') + (e.sec ? ' s' : ' reps') : '—'}${perm && E.key ? ', from now on.' : ', just today.'}`, '');
+}
 function renderSheet() {
+  if (!S.rep && S.ed) { renderEdit(); return; }
   const el = $('#sheet'); const R = S.rep; if (!R) { el.hidden = true; el.innerHTML = ''; document.body.style.overflow = ''; return; }
   el.innerHTML = `<div class="sh-in" role="dialog" aria-modal="true" aria-labelledby="shT"><div class="row"><h3 id="shT" style="margin:0">Replace ${esc(R.name)}</h3><button class="x sp" data-a="repclose" aria-label="Close">×</button></div>
   <label class="f" style="margin-top:12px">Type your replacement<input type="text" id="repTxt" value="${esc(R.txt)}" placeholder="e.g. Machine row" autocomplete="off"></label>
@@ -165,8 +192,8 @@ function lastFor(name, d) { for (const k of datesBefore(d)) { const L = S.days[k
 function liftSes(d, sid, create) {
   const D = S.days[d]; if (D && D.lift && D.lift[sid]) return D.lift[sid];
   const Pl = planFor(d); const dl = Pl.wi.deload;
-  const SW = S.set.swap || {};
-  const L = { st: 'planned', ex: Pl.ex.map(([n0, s, lo, hi, o = {}]) => { const n = SW[n0] || n0; const ps = dl ? Math.max(1, Math.round(s * 2 / 3)) : s; const last = lastFor(n, d); const lw = last ? (last.e.sets.filter(x => x.done && !x.x).map(x => x.w).find(w => w !== '' && w != null) ?? '') : ''; return { n, ...(n !== n0 ? { orig: n0 } : {}), lo, hi, c: !!o.c, side: !!o.side, sec: !!o.sec, sets: Array.from({ length: ps }, () => ({ w: o.sec ? '' : lw, r: '', rir: '', done: false })) }; }) };
+  const SW = S.set.swap || {}; const SC = S.set.scheme || {};
+  const L = { st: 'planned', ex: Pl.ex.map(([n0, s, lo, hi, o = {}]) => { const n = SW[n0] || n0; const sc = SC[n0]; if (sc) { s = sc.s || s; lo = sc.lo; hi = sc.hi; } const ps = dl ? Math.max(1, Math.round(s * 2 / 3)) : s; const last = lastFor(n, d); const lw = last ? (last.e.sets.filter(x => x.done && !x.x).map(x => x.w).find(w => w !== '' && w != null) ?? '') : ''; return { n, ...(n !== n0 ? { orig: n0 } : {}), lo, hi, c: !!o.c, side: !!o.side, sec: !!o.sec, sets: Array.from({ length: ps }, () => ({ w: o.sec ? '' : lw, r: '', rir: '', done: false })) }; }) };
   if (create) { const o = day(d); o.lift = o.lift || {}; o.lift[sid] = L; } return L;
 }
 const wr = (w, r, sec) => (w !== '' && w != null ? w + '×' : '') + r + (sec ? 's' : '');
@@ -305,7 +332,7 @@ function liftCard(d, s) {
   let h = `<section class="card" id="s-${s.id}"><div class="row"><h3 style="margin:0">${esc(s.name)} lift · ${esc(t12(s.time))}</h3><span class="chip ${c} sp">${l}</span></div><div class="tiny mute" style="margin:4px 0">${done} of ${all} sets done${L.start ? ' · started ' + new Date(L.start).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : ''}${L.end && L.start ? ' · ' + Math.round((L.end - L.start) / 60000) + ' min' : ''}</div>`;
   L.ex.forEach((e, i) => {
     const sg = suggest(e, d); const rng = e.sec ? `${e.lo}–${e.hi} s` : `${e.lo}–${e.hi} reps`; const plan = e.sets.filter(x => !x.x).length;
-    h += `<div class="ex"><div class="exh"><span class="nm">${esc(e.n)}</span>${e.x ? '<span class="chip acc">Extra</span>' : `<span class="chip">${plan} × ${e.lo != null ? esc(rng) : '—'}${e.side ? ' per side' : ''}</span>`}<span class="tiny mute">rest ${mmss(restFor(e))}</span></div>`;
+    h += `<div class="ex"><div class="exh"><span class="nm">${esc(e.n)}</span><button class="chip edc${e.x ? ' acc' : ''}" data-a="edopen" data-s="${s.id}" data-i="${i}" aria-label="Edit sets and reps">${e.x ? 'Extra · ' + e.sets.length + ' × ' + (e.lo != null ? esc(rng) : '—') : `${plan} × ${e.lo != null ? esc(rng) : '—'}${e.side ? ' per side' : ''}`} ✎</button><span class="tiny mute">rest ${mmss(restFor(e))}</span></div>`;
     if (sg) h += `<div class="tiny" style="margin-top:4px;color:${sg.k === 'up' ? 'var(--ok)' : 'var(--mute)'}">${esc(sg.txt)}${sg.k === 'up' ? ` <button class="btn sm ok" data-a="bump" data-s="${s.id}" data-i="${i}" data-v="${sg.w}">Use ${f1(sg.w)} lb</button>` : ''}</div>`;
     h += `<div class="sets"><div class="set hd"><span>Set</span><span>${e.sec ? 'Load' : 'lb'}${/DB/.test(e.n) ? ' each' : ''}</span><span>${e.sec ? 'Seconds' : 'Reps'}</span><span>RIR</span><span></span></div>`;
     const open = e.sets.findIndex(y => !y.done);
@@ -475,6 +502,7 @@ function vSet() {
  ${s.prog ? `<section class="card"><div class="row"><h3 style="margin:0">My plan</h3><button class="btn sm sp" data-a="redo">Redo setup</button></div><p class="note" style="margin-top:6px">Redo setup asks the questions again (your answers are filled in) and rebuilds your program and targets. Your logs stay.</p><details><summary>See the full plan</summary>${SUP.planView(s, false)}</details></section>` : ''}
  ${tracks('lift') ? `<section class="card"><h3>Program</h3><div class="grid2"><label class="f">Week 1 starts (a Monday)<input type="date" data-ch="sv" data-k="start" value="${esc(s.start)}"></label>${s.prog ? '' : `<label class="f">Saturday lift time<input type="time" data-ch="sv" data-k="satTime" value="${esc(s.satTime)}"></label>`}<label class="f">Weight jump when earned (lb)<input type="number" step="0.5" data-ch="sv" data-k="inc" value="${esc(s.inc)}"></label></div><p class="note">Every 5th week is a deload: about a third fewer sets so you recover. Edits here never rewrite workouts you've already logged.</p></section>` : ''}
  ${tracks('lift') ? '' : '<!--'}<section class="card"><h3>Rest between sets</h3><div class="grid2">${[['c', 'Big lifts', 60, 300], ['o', 'Other lifts', 30, 180], ['s', 'Timed holds', 15, 120]].map(([k, l, lo, hi]) => `<label class="f">${l}<select data-ch="rest" data-k="${k}">${Array.from({ length: (hi - lo) / 15 + 1 }, (_, n) => lo + n * 15).map(v => `<option value="${v}"${+s.rest[k] === v ? ' selected' : ''}>${mmss(v)}</option>`).join('')}</select></label>`).join('')}</div><p class="note">Big lifts are the main compound moves (presses, squats, rows, pulldowns). Timed holds are planks and the like. The timer starts when you tick a set; use −15 / +15 to tweak a single rest.</p></section>${tracks('lift') ? '' : '-->'}
+${Object.keys(s.scheme || {}).length ? ` <section class="card"><h3>Custom sets &amp; reps</h3>${Object.entries(s.scheme).map(([a, b]) => `<div class="row" style="padding:8px 0;border-top:1px solid var(--line)"><span style="flex:1">${esc(a)}: <b>${b.s} × ${b.lo != null ? b.lo + (b.hi !== b.lo ? '–' + b.hi : '') : '—'}</b></span><button class="btn sm ghost" data-a="schemerm" data-v="${esc(a)}">Undo</button></div>`).join('')}<p class="note">Used in future workouts. Days you've already started keep what they had.</p></section>` : ''}
 ${Object.keys(s.swap || {}).length ? ` <section class="card"><h3>Exercise swaps</h3>${Object.entries(s.swap).map(([a, b]) => `<div class="row" style="padding:8px 0;border-top:1px solid var(--line)"><span style="flex:1">${esc(a)} → <b>${esc(b)}</b></span><button class="btn sm ghost" data-a="swaprm" data-v="${esc(a)}">Undo</button></div>`).join('')}<p class="note">Used in future workouts. Days you've already started keep what they had.</p></section>` : ''}
  <section class="card"><h3>Daily targets</h3><div class="grid2">${tf('kcal', 'Calories')}${tf('p', 'Protein (g)')}${tf('c', 'Carbs (g)')}${tf('f', 'Fat (g)')}${tf('fib', 'Fiber (g)')}${tf('water', 'Water (oz)')}${tf('steps', 'Steps')}${tf('sleep', 'Sleep (h)', 0.5)}</div><p class="note">Macros as set: ${f0(T.p * 4 + T.c * 4 + T.f * 9)} kcal (P×4 + C×4 + F×9). Calories burned in workouts are not added back.</p></section>
  <section class="card"><h3>Reminders</h3>${[['wake', 'Wake up'], ['weigh', 'Morning weigh-in', 'weight'], ['water', 'Water', 'water'], ['eat', 'Eat something', 'food'], ['protein', 'Protein check (7:30 pm)', 'food'], ['roast', 'Roast 30 min before every session'], ['supps', 'Supplements'], ['bed', 'Bedtime', 'sleep'], ['review', 'Sunday review'], ['study', 'FE study (30 min before + at start)', 'study']].filter(([, , t]) => !t || (t === 'study' ? hasStudy() : tracks(t))).map(([k, l]) => `<label class="row" style="padding:8px 0;border-top:1px solid var(--line)"><input type="checkbox" data-ch="rem" data-k="${k}" ${s.rem[k] ? 'checked' : ''} style="width:22px;height:22px;min-height:0"> <span style="flex:1">${l}</span>${k === 'roast' ? `<button class="btn sm" data-a="testroast" type="button">Preview</button>` : ''}</label>`).join('')}
@@ -557,7 +585,12 @@ const A = {
   dropadd(el) { const { s, i, j } = el.dataset; const x = liftMut(S.cur, s).ex[i].sets[j]; const ds = x.drops || (x.drops = []); const prev = num((ds[ds.length - 1] || x).w); ds.push({ w: prev ? Math.max(5, Math.round(prev * 0.8 / 5) * 5) : '', r: '' }); saveDay(S.cur); forceRender(); },
   droprm(el) { const { s, i, j, d } = el.dataset; const x = liftMut(S.cur, s).ex[i].sets[j]; (x.drops || []).splice(+d, 1); if (x.drops && !x.drops.length) delete x.drops; saveDay(S.cur); forceRender(); },
   repopen(el) { const { s, i } = el.dataset; const e = liftSes(S.cur, s, false).ex[i]; S.rep = { s, i: +i, name: e.n, orig: e.orig || e.n, txt: '', sug: [], busy: false, err: '', perm: false }; renderSheet(); },
-  repclose() { S.rep = null; renderSheet(); },
+  repclose() { S.rep = null; S.ed = null; renderSheet(); },
+  edopen(el) { const { s, i } = el.dataset; const e = liftSes(S.cur, s, false).ex[i]; const mine = e.sets.filter(x => e.x ? true : !x.x); S.ed = { s, i: +i, name: e.n, key: e.x ? null : (e.orig || e.n), sec: !!e.sec, sets: mine.length, min: mine.filter(x => x.done).length, lo: e.lo, hi: e.hi, perm: false }; renderSheet(); },
+  edclose() { S.ed = null; renderSheet(); },
+  edstep(el) { const inp = $('#edSets'); const v = (parseInt(inp.value, 10) || 0) + +el.dataset.v; inp.value = Math.min(12, Math.max(S.ed.min, 1, v)); },
+  edgo() { doEdit(); },
+  schemerm(el) { delete S.set.scheme[el.dataset.v]; saveSet(); forceRender(); toast('Back to the plan.', `${el.dataset.v} uses the program's sets and reps again.`, ''); },
   repgo(el) { const R = S.rep; if (!R) return; doReplace(el.dataset.k != null ? R.sug[+el.dataset.k].n : ($('#repTxt').value || '')); },
   async repai() {
     const R = S.rep; if (!R || R.busy) return; R.busy = true; R.err = ''; renderSheet();
@@ -633,7 +666,7 @@ const CH = {
   supp(el) { const p = S.set.supps[el.dataset.i]; p[el.dataset.k] = el.type === 'checkbox' ? el.checked : el.value; saveSet(); }
 };
 document.addEventListener('click', e => { if (e.target.id === 'sheet') { A.repclose(); return; } const el = e.target.closest('[data-a]'); if (!el) return; const f = A[el.dataset.a]; if (f) { e.preventDefault(); f(el); } });
-document.addEventListener('change', e => { if (e.target.id === 'repPerm' && S.rep) { S.rep.perm = e.target.checked; return; }
+document.addEventListener('change', e => { if (e.target.id === 'repPerm' && S.rep) { S.rep.perm = e.target.checked; return; } if (S.ed && /^ed/.test(e.target.id || '')) return;
   const el = e.target;
   if (el.dataset && el.dataset.ch && CH[el.dataset.ch]) { CH[el.dataset.ch](el); S.dirtyRender = true; if (!S.ptr) setTimeout(() => { if (S.dirtyRender && !S.ptr && !inputFocused()) forceRender(); }, 0); }
   if (el.dataset && el.dataset.ai) { const f = S.ai && S.ai.res && S.ai.res.foods; const k = el.dataset.ai; if (k === 'x') { S.ai.skip = S.ai.skip || {}; S.ai.skip[el.dataset.k] = !el.checked; } else if (f) { const it = f[el.dataset.i]; if (k === 'on') it.on = el.checked; else if (k === 'name') it.name = el.value; else it[k] = num(el.value); } }
@@ -641,7 +674,7 @@ document.addEventListener('change', e => { if (e.target.id === 'repPerm' && S.re
   if (el.id === 'ibMeal') S.ibMeal = el.value;
   if (el.id === 'aiImg') { S.aiImg = el.files && el.files[0] || null; const n = $('#imgName'); if (n) n.textContent = S.aiImg ? S.aiImg.name : ''; }
 });
-document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'repTxt') A.repgo(e.target); if (e.key === 'Escape' && S.rep) A.repclose(); });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'repTxt') A.repgo(e.target); if (e.key === 'Enter' && S.ed && /^ed/.test(e.target.id || '')) { e.preventDefault(); doEdit(); } if (e.key === 'Escape' && (S.rep || S.ed)) A.repclose(); });
 document.addEventListener('input', e => { if (e.target.dataset && e.target.dataset.su && S.su) { SUP.setPath(S.su.draft, e.target.dataset.su, e.target.value); saveDraft(); return; } if (e.target.id === 'repTxt' && S.rep) S.rep.txt = e.target.value; if (e.target.id === 'aiTxt') S.aiDraft = e.target.value; if (e.target.id === 'ibNote') S.ibNote = e.target.value; });
 document.addEventListener('keydown', e => { if (e.key !== 'Enter') return; if (e.target.id === 'lgPw') A.login(); if (e.target.id === 'wCode') A.restore(); if (e.target.id === 'wInv') A.signup(); });
 document.addEventListener('pointerdown', () => { S.ptr = true; }, true);
