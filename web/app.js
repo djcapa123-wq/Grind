@@ -163,6 +163,7 @@ function doEdit() {
   toast('Updated.', `${e.n}: ${N} × ${lo != null ? lo + (hi !== lo ? '–' + hi : '') + (e.sec ? ' s' : ' reps') : '—'}${perm && E.key ? ', from now on.' : ', just today.'}`, '');
 }
 function renderSheet() {
+  if (!S.rep && !S.ed && S.ax) { renderAx(); return; }
   if (!S.rep && S.ed) { renderEdit(); return; }
   const el = $('#sheet'); const R = S.rep; if (!R) { el.hidden = true; el.innerHTML = ''; document.body.style.overflow = ''; return; }
   el.innerHTML = `<div class="sh-in" role="dialog" aria-modal="true" aria-labelledby="shT"><div class="row"><h3 id="shT" style="margin:0">Replace ${esc(R.name)}</h3><button class="x sp" data-a="repclose" aria-label="Close">×</button></div>
@@ -175,6 +176,30 @@ function renderSheet() {
   <label class="row small" style="margin-top:14px"><input type="checkbox" id="repPerm" ${R.perm ? 'checked' : ''} style="width:22px;height:22px;min-height:0"> Swap it in future workouts too</label>
   <p class="tiny mute" style="margin:4px 0 0">Off: just today. On: every time ${esc(R.orig)} comes up. Undo in Settings.</p></div>`;
   el.hidden = false; document.body.style.overflow = 'hidden';
+}
+/* ---------- AI-suggested extra exercise sheet ---------- */
+function renderAx() {
+  const el = $('#sheet'); const X = S.ax; const sn = (planFor(S.cur).ses.find(x => x.id === X.s) || {}).name || 'this';
+  el.innerHTML = `<div class="sh-in" role="dialog" aria-modal="true" aria-labelledby="shT"><div class="row"><h3 id="shT" style="margin:0">Add to ${esc(sn)} day</h3><button class="x sp" data-a="repclose" aria-label="Close">×</button></div>
+  <label class="f" style="margin-top:12px">Anything specific? (optional)<input type="text" id="axTxt" value="${esc(X.txt)}" placeholder="e.g. more arms · abs · 5-min finisher · bad shoulder" autocomplete="off"></label>
+  <button class="btn pri" style="width:100%;margin-top:8px" data-a="axai" ${X.busy ? 'disabled' : ''}>${X.busy ? 'Thinking…' : X.sug.length ? 'Get 3 more ideas' : '✦ Get ideas'}</button>
+  ${X.err ? `<p class="small" style="color:var(--bad);margin:8px 0 0">${esc(X.err)}</p>` : ''}
+  ${X.sug.map((x, k) => `<button class="sug" data-a="axgo" data-k="${k}"><b>${esc(x.n)}</b><span>${x.sets} × ${x.lo}${x.hi !== x.lo ? '–' + x.hi : ''} ${x.sec ? 's' : 'reps'} · ${esc(x.why || '')}</span></button>`).join('')}
+  ${X.sug.length ? '<p class="tiny mute" style="margin:10px 0 0">Tap one to add it to today as extra. Edit sets and reps after with the ✎ chip.</p>' : ''}</div>`;
+  el.hidden = false; document.body.style.overflow = 'hidden';
+}
+// What's already been hit this week, so the AI can fill a gap instead of piling on.
+function weekLifts(d) {
+  const out = [];
+  for (const k of weekOf(d)) { if (k === d) continue; const L = S.days[k]?.lift; if (!L) continue; for (const sid in L) { const ex = (L[sid].ex || []).filter(e => e.sets.some(x => x.done)).map(e => e.n); if (ex.length) out.push(`${DOW[pd(k).getDay()]}: ${ex.join(', ')}`); } }
+  return out.join('; ');
+}
+function doAddEx(x) {
+  const X = S.ax; if (!X || !x) return; const L = liftMut(S.cur, X.s);
+  if (L.ex.some(e => e.n.toLowerCase() === x.n.toLowerCase())) { toast('Already in.', `${x.n} is already in today's session.`, ''); return; }
+  const last = lastFor(x.n, S.cur); const lw = x.sec ? '' : last ? (last.e.sets.filter(y => y.done).map(y => y.w).find(w => w !== '' && w != null) ?? '') : '';
+  L.ex.push({ n: x.n, lo: x.lo, hi: x.hi, ...(x.sec ? { sec: true } : {}), x: 1, ai: 1, sets: Array.from({ length: x.sets }, () => ({ w: lw, r: '', rir: '', done: false, x: 1 })) });
+  saveDay(S.cur); S.ax = null; renderSheet(); forceRender(); toast('Added.', `${x.n}, ${x.sets} × ${x.lo}${x.hi !== x.lo ? '–' + x.hi : ''}${x.sec ? ' s' : ''}. Logged as extra.`, '');
 }
 function doReplace(name) {
   const R = S.rep; name = String(name || '').trim().slice(0, 80); if (!R || !name) return;
@@ -349,7 +374,7 @@ function liftCard(d, s) {
      if (!e.sec && (x.done || j === open)) h += `<button class="dropadd" data-a="dropadd" ${at}>+ drop set</button>`; });
     h += `</div><div class="row" style="margin-top:6px"><button class="btn sm" data-a="addset" data-s="${s.id}" data-i="${i}">+ Set</button>${e.sets.some(x => x.x) ? `<button class="btn sm ghost" data-a="rmset" data-s="${s.id}" data-i="${i}">Remove extra set</button>` : ''}${e.x ? `<button class="btn sm ghost" data-a="rmex" data-s="${s.id}" data-i="${i}">Remove exercise</button>` : ''}<button class="btn sm ghost sp" data-a="repopen" data-s="${s.id}" data-i="${i}">⇄ Replace</button></div></div>`;
   });
-  h += `<div class="ex"><div class="row"><input type="text" id="nx-${s.id}" placeholder="Add an exercise (e.g. Cable fly)" style="flex:1"><button class="btn" data-a="addex" data-s="${s.id}">+ Add</button></div></div>
+  h += `<div class="ex"><div class="row"><input type="text" id="nx-${s.id}" placeholder="Add an exercise (e.g. Cable fly)" style="flex:1"><button class="btn" data-a="addex" data-s="${s.id}">+ Add</button></div><button class="btn" style="width:100%;margin-top:8px" data-a="axopen" data-s="${s.id}">✦ AI suggest an exercise</button></div>
  <div class="row" style="margin-top:4px">${L.st === 'done' ? `<button class="btn" data-a="reopen" data-s="${s.id}">Reopen</button>` : `<button class="btn pri" data-a="finish" data-s="${s.id}">Finish workout</button><button class="btn ghost" data-a="skip" data-s="${s.id}">Skip today</button>`}</div></section>`;
   return h;
 }
@@ -585,7 +610,28 @@ const A = {
   dropadd(el) { const { s, i, j } = el.dataset; const x = liftMut(S.cur, s).ex[i].sets[j]; const ds = x.drops || (x.drops = []); const prev = num((ds[ds.length - 1] || x).w); ds.push({ w: prev ? Math.max(5, Math.round(prev * 0.8 / 5) * 5) : '', r: '' }); saveDay(S.cur); forceRender(); },
   droprm(el) { const { s, i, j, d } = el.dataset; const x = liftMut(S.cur, s).ex[i].sets[j]; (x.drops || []).splice(+d, 1); if (x.drops && !x.drops.length) delete x.drops; saveDay(S.cur); forceRender(); },
   repopen(el) { const { s, i } = el.dataset; const e = liftSes(S.cur, s, false).ex[i]; S.rep = { s, i: +i, name: e.n, orig: e.orig || e.n, txt: '', sug: [], busy: false, err: '', perm: false }; renderSheet(); },
-  repclose() { S.rep = null; S.ed = null; renderSheet(); },
+  repclose() { S.rep = null; S.ed = null; S.ax = null; renderSheet(); },
+  axopen(el) { S.ax = { s: el.dataset.s, txt: '', sug: [], busy: false, err: '' }; renderSheet(); A.axai(); },
+  axgo(el) { const X = S.ax; if (X) doAddEx(X.sug[+el.dataset.k]); },
+  async axai() {
+    const X = S.ax; if (!X || X.busy) return; X.busy = true; X.err = ''; renderSheet();
+    const Pl = planFor(S.cur), ses = Pl.ses.find(x => x.id === X.s) || {}, L = liftSes(S.cur, X.s, false);
+    const cur = L.ex.map(e => `${e.n} (${e.sets.length} sets${e.x ? ', extra' : ''})`).join(', ');
+    const mins = L.start ? Math.round((Date.now() - L.start) / 60000) : 0; const wk = weekLifts(S.cur);
+    const prompt = `You're a strength coach. ${aboutMe()} is training ${gymTxt()}. Today is ${ses.name || 'a lift'} day${Pl.wi.deload ? ' (a DELOAD week: keep it light, 2 sets max)' : ''}.
+Today's session: ${cur || 'nothing yet'}.${mins ? ` They've been at it ${mins} minutes (the whole session should fit in about 90).` : ''}
+${wk ? `Already trained this week: ${wk}.` : ''}
+${X.txt.trim() ? `They asked for: "${X.txt.trim().slice(0, 120)}". Prioritize that.` : 'Suggest an extra exercise that fits this day and covers a muscle or angle the session is light on, without wrecking recovery for the rest of the week.'}
+Give 3 different options. Don't repeat anything already in the session or a close variation of it (same muscle, same movement).${X.sug.length ? ' Also avoid: ' + X.sug.map(x => x.n).join(', ') + '.' : ''} Keep each one realistic as an add-on: 2–4 sets.
+Reply with ONLY JSON: [{"n": "exercise name, under 5 words", "sets": 3, "lo": 10, "hi": 12, "sec": false, "why": "under 10 words on why it fits today"}]. Use "sec": true with lo/hi in seconds only for timed holds like planks.`;
+    try {
+      const r = await ai(prompt, { json: true }); const have = new Set(L.ex.map(e => e.n.toLowerCase()));
+      const int = (v, d, a, b) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.min(b, Math.max(a, n)) : d; };
+      const list = (Array.isArray(r) ? r : r && (r.suggestions || r.exercises) || []).filter(x => x && x.n && !have.has(String(x.n).toLowerCase())).slice(0, 3).map(x => { const sec = x.sec === true; let lo = int(x.lo, sec ? 30 : 10, 1, sec ? 300 : 50), hi = int(x.hi, lo, 1, sec ? 300 : 50); if (lo > hi) [lo, hi] = [hi, lo]; return { n: String(x.n).slice(0, 60), sets: int(x.sets, 3, 1, Pl.wi.deload ? 2 : 5), lo, hi, sec, why: String(x.why || '').slice(0, 90) }; });
+      if (!list.length) throw { code: 'invalid_json' }; if (S.ax === X) X.sug = list;
+    } catch (err) { if (S.ax === X) X.err = errMsg(err); }
+    X.busy = false; if (S.ax === X) renderSheet();
+  },
   edopen(el) { const { s, i } = el.dataset; const e = liftSes(S.cur, s, false).ex[i]; const mine = e.sets.filter(x => e.x ? true : !x.x); S.ed = { s, i: +i, name: e.n, key: e.x ? null : (e.orig || e.n), sec: !!e.sec, sets: mine.length, min: mine.filter(x => x.done).length, lo: e.lo, hi: e.hi, perm: false }; renderSheet(); },
   edclose() { S.ed = null; renderSheet(); },
   edstep(el) { const inp = $('#edSets'); const v = (parseInt(inp.value, 10) || 0) + +el.dataset.v; inp.value = Math.min(12, Math.max(S.ed.min, 1, v)); },
@@ -674,8 +720,8 @@ document.addEventListener('change', e => { if (e.target.id === 'repPerm' && S.re
   if (el.id === 'ibMeal') S.ibMeal = el.value;
   if (el.id === 'aiImg') { S.aiImg = el.files && el.files[0] || null; const n = $('#imgName'); if (n) n.textContent = S.aiImg ? S.aiImg.name : ''; }
 });
-document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'repTxt') A.repgo(e.target); if (e.key === 'Enter' && S.ed && /^ed/.test(e.target.id || '')) { e.preventDefault(); doEdit(); } if (e.key === 'Escape' && (S.rep || S.ed)) A.repclose(); });
-document.addEventListener('input', e => { if (e.target.dataset && e.target.dataset.su && S.su) { SUP.setPath(S.su.draft, e.target.dataset.su, e.target.value); saveDraft(); return; } if (e.target.id === 'repTxt' && S.rep) S.rep.txt = e.target.value; if (e.target.id === 'aiTxt') S.aiDraft = e.target.value; if (e.target.id === 'ibNote') S.ibNote = e.target.value; });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'repTxt') A.repgo(e.target); if (e.key === 'Enter' && S.ed && /^ed/.test(e.target.id || '')) { e.preventDefault(); doEdit(); } if (e.key === 'Enter' && e.target.id === 'axTxt' && S.ax) { e.preventDefault(); A.axai(); } if (e.key === 'Escape' && (S.rep || S.ed || S.ax)) A.repclose(); });
+document.addEventListener('input', e => { if (e.target.dataset && e.target.dataset.su && S.su) { SUP.setPath(S.su.draft, e.target.dataset.su, e.target.value); saveDraft(); return; } if (e.target.id === 'repTxt' && S.rep) S.rep.txt = e.target.value; if (e.target.id === 'axTxt' && S.ax) S.ax.txt = e.target.value; if (e.target.id === 'aiTxt') S.aiDraft = e.target.value; if (e.target.id === 'ibNote') S.ibNote = e.target.value; });
 document.addEventListener('keydown', e => { if (e.key !== 'Enter') return; if (e.target.id === 'lgPw') A.login(); if (e.target.id === 'wCode') A.restore(); if (e.target.id === 'wInv') A.signup(); });
 document.addEventListener('pointerdown', () => { S.ptr = true; }, true);
 const ptrUp = () => setTimeout(() => { S.ptr = false; if (S.dirtyRender && !inputFocused()) forceRender(); }, 60);
