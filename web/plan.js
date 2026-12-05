@@ -114,13 +114,16 @@ export const DEF = {
   supps: [{ id: 'creat', name: 'Creatine 5 g', time: '12:00', on: false }, { id: 'fish', name: 'Fish oil', time: '19:00', on: false }, { id: 'mag', name: 'Magnesium', time: '20:30', on: false }]
 };
 // One-off overrides by date. Replaces that day's normal program; the regular schedule resumes automatically after.
-// Week of Nov 30 2026: missed Mon/Tue, so Wed–Fri run as upper/lower (Sat Legs B unchanged). Back to normal Mon Dec 7.
+// Week of Nov 30 2026: missed Mon/Tue, so Wed–Fri run as upper/lower Sat swapped to a delts & arms day. Back to normal Mon Dec 7.
 export const OVERRIDE = {
   '2026-12-02': { title: 'Upper A', ses: [{ id: 'pm', kind: 'lift', time: '17:00' }, { id: 'pm2', kind: 'cardio', plan: 'easy', time: '18:15', quiet: 1 }], ex: [
     ['Barbell bench press', 4, 5, 8, { c: 1 }], ['Pull-ups or lat pulldown', 4, 6, 10, { c: 1 }], ['Incline DB press', 3, 8, 10, { c: 1 }], ['Chest-supported row', 3, 6, 10, { c: 1 }], ['Seated DB shoulder press', 3, 6, 10, { c: 1 }], ['Reverse pec deck', 2, 12, 20], ['Rope triceps pushdown', 2, 10, 15], ['EZ-bar curl', 2, 8, 12]] },
   '2026-12-03': { title: 'Legs A', ses: [{ id: 'pm', kind: 'lift', time: '17:00' }], ex: DAYS[3].ex },
   '2026-12-04': { title: 'Upper B', ses: [{ id: 'am', kind: 'cardio', plan: 'walk', time: '06:30' }, { id: 'pm', kind: 'lift', time: '17:00' }], ex: [
-    ['Incline machine or Smith press', 4, 8, 12, { c: 1 }], ['Neutral-grip lat pulldown', 3, 8, 12, { c: 1 }], ['Flat DB press', 3, 10, 12, { c: 1 }], ['Seated cable row', 3, 10, 12, { c: 1 }], ['DB lateral raise', 3, 12, 20], ['Cable rear-delt fly', 2, 12, 20], ['Overhead cable triceps extension', 2, 10, 15], ['Hammer curl', 2, 10, 15]] }
+    ['Incline machine or Smith press', 4, 8, 12, { c: 1 }], ['Neutral-grip lat pulldown', 3, 8, 12, { c: 1 }], ['Flat DB press', 3, 10, 12, { c: 1 }], ['Seated cable row', 3, 10, 12, { c: 1 }], ['DB lateral raise', 3, 12, 20], ['Cable rear-delt fly', 2, 12, 20], ['Overhead cable triceps extension', 2, 10, 15], ['Hammer curl', 2, 10, 15]] },
+  // Sat Dec 5: legs too sore, so a lighter delts & arms day instead of Legs B (chest/back hit Fri, Push A Mon).
+  '2026-12-05': { title: 'Upper C: delts & arms', ses: [{ id: 'pm', kind: 'lift', time: '15:45' }, { id: 'pm2', kind: 'cardio', plan: 'easy', time: '16:45', quiet: 1 }], ex: [
+    ['Cable lateral raise', 4, 12, 20], ['Machine shoulder press', 3, 10, 12], ['Reverse pec deck', 3, 15, 20], ['EZ-bar curl (superset w/ pushdown)', 3, 8, 12], ['Rope triceps pushdown', 3, 10, 15], ['Incline DB curl (superset w/ overhead ext)', 2, 10, 15], ['Overhead cable triceps extension', 2, 10, 15]] }
 };
 // What someone chose to track. The owner's original account has no list, which means everything.
 export const tracks = (ctx, k) => !ctx.set.track || ctx.set.track.includes(k);
