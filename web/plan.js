@@ -85,11 +85,8 @@ export const BASEFOODS = [
   ['oats', 'Oats, dry', 'g', 100, 379, 13.2, 67.7, 6.5, 10.1],
   ['pb', 'Peanut butter', 'g', 100, 588, 25, 20, 50, 6],
   ['chicken', 'Chicken breast, cooked', 'g', 100, 165, 31, 0, 3.6, 0],
-  ['potato', 'Potato, baked', 'g', 100, 93, 2.5, 21, 0.1, 2.2],
-  // David's shakes: Nutricost unflavored whey (1 scoop 33 g: 120 kcal, 25 P, 1 C, 2 F) + 10 fl oz 2% milk (USDA: 153 kcal, 10 P, 14.6 C, 6 F).
-  ['shake1', 'Protein shake: 1 scoop Nutricost + 10 oz 2% milk', 'shake', 1, 273, 35, 15.6, 8, 0, 'Nutricost label + USDA 2% milk'],
-  ['shake2', 'Protein shake: 2 scoops Nutricost + 10 oz 2% milk', 'shake', 1, 393, 60, 16.6, 10, 0, 'Nutricost label + USDA 2% milk']
-].map(([id, name, unit, base, kcal, p, c, f, fib, src]) => ({ id, name, unit, base, kcal, p, c, f, fib, src: src || EST }));
+  ['potato', 'Potato, baked', 'g', 100, 93, 2.5, 21, 0.1, 2.2]
+].map(([id, name, unit, base, kcal, p, c, f, fib]) => ({ id, name, unit, base, kcal, p, c, f, fib, src: EST }));
 export const MEALS = [
   { id: 'lunch', name: 'Lunch', time: '12:00', items: [['yogurt', 300], ['whey', 1], ['blueb', 140], ['granola', 40]] },
   { id: 'pre', name: 'Pre-workout', time: '15:45', items: [['turkey', 85], ['bread', 2], ['mustard', 1], ['banana', 1]] },
