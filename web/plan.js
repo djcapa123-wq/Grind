@@ -123,7 +123,10 @@ export const OVERRIDE = {
     ['Incline machine or Smith press', 4, 8, 12, { c: 1 }], ['Neutral-grip lat pulldown', 3, 8, 12, { c: 1 }], ['Flat DB press', 3, 10, 12, { c: 1 }], ['Seated cable row', 3, 10, 12, { c: 1 }], ['DB lateral raise', 3, 12, 20], ['Cable rear-delt fly', 2, 12, 20], ['Overhead cable triceps extension', 2, 10, 15], ['Hammer curl', 2, 10, 15]] },
   // Sat Dec 5: legs too sore, so a lighter delts & arms day instead of Legs B (chest/back hit Fri, Push A Mon).
   '2026-12-05': { title: 'Upper C: delts & arms', ses: [{ id: 'pm', kind: 'lift', time: '15:45' }, { id: 'pm2', kind: 'cardio', plan: 'easy', time: '16:45', quiet: 1 }], ex: [
-    ['Cable lateral raise', 4, 12, 20], ['Machine shoulder press', 3, 10, 12], ['Reverse pec deck', 3, 15, 20], ['EZ-bar curl (superset w/ pushdown)', 3, 8, 12], ['Rope triceps pushdown', 3, 10, 15], ['Incline DB curl (superset w/ overhead ext)', 2, 10, 15], ['Overhead cable triceps extension', 2, 10, 15]] }
+    ['Cable lateral raise', 4, 12, 20], ['Machine shoulder press', 3, 10, 12], ['Reverse pec deck', 3, 15, 20], ['EZ-bar curl (superset w/ pushdown)', 3, 8, 12], ['Rope triceps pushdown', 3, 10, 15], ['Incline DB curl (superset w/ overhead ext)', 2, 10, 15], ['Overhead cable triceps extension', 2, 10, 15]] },
+  // Sat Dec 12: push day instead of Legs B. Thursday's Push B, but barbell bench first and incline DB instead of flat DB.
+  '2026-12-12': { title: 'Push B', ses: [{ id: 'pm', kind: 'lift', time: '17:00' }], ex: [
+    ['Barbell bench press', 4, 8, 12, { c: 1 }], ['Incline DB press', 3, 10, 12, { c: 1 }], ['Pec deck', 2, 12, 15], ['DB lateral raise', 4, 12, 20], ['Overhead cable triceps extension', 3, 10, 15], ['Cable crunch or ab wheel', 3, 10, 15]] }
 };
 // What someone chose to track. The owner's original account has no list, which means everything.
 export const tracks = (ctx, k) => !ctx.set.track || ctx.set.track.includes(k);
